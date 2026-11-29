@@ -1,0 +1,55 @@
+From a36c078fa1fd0a40097f97b23560eb8a1266ceb6 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?David=20H=C3=A4rdeman?= <david@hardeman.nu>
+Date: Tue, 17 Nov 2026 01:15:39 +0000
+Subject: [PATCH] sd-dhcp-client: receive DHCPNAK while renewing
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+In the RENEWING state, the client sends DHCPREQUEST by unicast from a
+UDP socket bound to the leased address. A server refusing the renewal,
+e.g. because it lost the lease or the network was renumbered,
+broadcasts the DHCPNAK (RFC 2131 section 4.1: "In all cases, when
+'giaddr' is zero, the server broadcasts any DHCPNAK messages to
+0xffffffff."), which a socket bound to a unicast address does not
+receive. The client then retransmits until T2, and only notices the
+DHCPNAK in the REBINDING state, which uses the raw socket. This has
+been the case since the DHCP client was added (v209).
+
+Bind the socket to INADDR_ANY instead, and set the source address of
+the outgoing messages explicitly. Messages for other clients are still
+filtered by xid and hardware address.
+
+Adapted for systemd 258.7 by Geekdojo (geekdojo/geekdojo-brain#1162).
+Upstream's change is in src/libsystemd-network/dhcp-client-send.c, which
+258.7 does not have: in 258.7 the BOUND/RENEWING UDP socket is opened in
+client_enter_bound_now() through dhcp_network_bind_udp_socket(), so this
+backport changes only that call's address argument from the leased
+address to INADDR_ANY, with upstream's comment. The socket stays bound to
+the link (SO_BINDTODEVICE). It does not set the source address of the
+outgoing messages explicitly, as upstream does with IP_PKTINFO, because
+that would change dhcp_message_send_udp() and its test stubs; networkd
+sets the leased address as the preferred source of its DHCP routes, so
+the unicast REQUEST still leaves from the leased address. The networkd
+integration test upstream adds (test_dhcp_client_renew_nak) is not
+carried.
+Signed-off-by: Geekdojo <bryce@geekdojo.com>
+Upstream: https://github.com/systemd/systemd/commit/a36c078fa1fd0a40097f97b23560eb8a1266ceb6
+---
+ src/libsystemd-network/sd-dhcp-client.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/libsystemd-network/sd-dhcp-client.c b/src/libsystemd-network/sd-dhcp-client.c
+--- a/src/libsystemd-network/sd-dhcp-client.c
++++ b/src/libsystemd-network/sd-dhcp-client.c
+@@ -1975,7 +1975,9 @@
+                 client->receive_message = sd_event_source_disable_unref(client->receive_message);
+                 client->fd = safe_close(client->fd);
+         } else {
+-                r = dhcp_network_bind_udp_socket(client->ifindex, client->lease->address, client->port, client->ip_service_type);
++                /* Do not bind to the leased address: a server refusing the renewal broadcasts the DHCPNAK
++                 * (RFC2131, section 4.1). */
++                r = dhcp_network_bind_udp_socket(client->ifindex, INADDR_ANY, client->port, client->ip_service_type);
+                 if (r < 0)
+                         return log_dhcp_client_errno(client, r, "could not bind UDP socket: %m");
+ 
