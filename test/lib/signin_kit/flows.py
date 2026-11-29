@@ -34,6 +34,12 @@ ENROL_ACTIONS = {
     "passkey-2fa": "webauthn-register",
     "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
 }
+# The word the second-step security key's choice heading holds on the
+# Rasputin theme's chooser: webauthn-display-name "Security key or passkey"
+# (cp ui/identity-theme messages_en.properties). The passwordless passkey's
+# choice, "Passkey" (webauthn-passwordless-display-name), is listed first and
+# must not be taken (geekdojo/geekdojo-brain#998).
+SECOND_STEP_PASSKEY_WORD = "security key"
 SIGN_IN_METHODS = ("password", "password-totp", "password-passkey", "passkey", "recovery-code")
 RESET_METHODS = ("passkey", "recovery-code", "administrator")
 
@@ -260,6 +266,17 @@ class Flows:
             or page.form("kc-select-credential-form")
         return self._post(trace, form, {"authenticationExecution": choice[0]})
 
+    def _second_step_passkey(self, trace, outcome):
+        """The second-step passkey's page. A door may offer another second
+        step first (geekdojo/geekdojo-brain#998): take "try another way" and
+        the security key. A Redirect, or a page that is not a second step,
+        fails as the page it is."""
+        page = outcome
+        if not isinstance(page, Redirect) and page.page_id in pages.SECOND_STEP_PAGES \
+                and page.page_id != "login-webauthn-authenticate":
+            page = self._instead(trace, page, SECOND_STEP_PASSKEY_WORD, "a security key or passkey")
+        return self._expect(page, "login-webauthn-authenticate")
+
     def _second_step(self, trace, outcome, door, account, method):
         """Answer the second step `method` asks for, or refuse one it doesn't."""
         if isinstance(outcome, Redirect) or outcome.page_id not in pages.SECOND_STEP_PAGES:
@@ -278,7 +295,7 @@ class Flows:
             page = self._expect(page, "login-login-otp")
             return self._post(trace, page.form("kc-otp-login-form"), {"otp": self._totp_code(account)})
         if method == "password-passkey":
-            page = self._expect(outcome, "login-webauthn-authenticate")
+            page = self._second_step_passkey(trace, outcome)
             fields = self._assertion(page, door, account["passkey_2fa"])
             result = self._post(trace, page.form("webauth"), fields)
             if isinstance(result, Redirect):
@@ -696,7 +713,7 @@ class Flows:
         Returns the outcome and whether it was that passwordless form."""
         passwordless = not account.get("passkey_2fa")
         if account.get("passkey_2fa"):
-            page = self._expect(self._password_form(trace, page, account), "login-webauthn-authenticate")
+            page = self._second_step_passkey(trace, self._password_form(trace, page, account))
             credential, replay = account["passkey_2fa"], account.get("last_assertion")
         elif account.get("passkey"):
             page = self._passkey_page(page)

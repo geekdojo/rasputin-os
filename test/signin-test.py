@@ -1490,11 +1490,40 @@ P993 = {
         f'<div id="rasputin-passkey" data-challenge="VzVgrW-dTEig7tCOC9EwFQ" data-userid="dXNlcg" '
         f'data-rp-id="{RP993}"></div>'),
     "webauthn-error": tpage("login-webauthn-error"),
+    # The second-step passkey's page (cp webauthn-authenticate.ftl): its
+    # arguments as data- attributes, and a try-another-way form.
+    "webauthn-authn": tpage("login-webauthn-authenticate", [
+        ("webauth", WEBAUTH_FIELDS), ("kc-select-try-another-way-form", {"tryAnotherWay": "on"})],
+        f'<div id="rasputin-webauthn" data-challenge="c2Vjb25kLXN0ZXAtOTk4" data-rp-id="{RP993}"></div>'),
+    # Another second step shown first, offering try another way (#998).
+    "otp-instead": tpage("login-login-otp", [
+        ("kc-otp-login-form", {"otp": ""}), ("kc-select-try-another-way-form", {"tryAnotherWay": "on"})]),
     "error": tpage("login-error"),
     "not-ready": tpage("rasputin-door-not-ready"),
     "refusal": tpage("rasputin-door-refusal", extra='<p class="kc-feedback-text">This sign-in step wasn&#39;t '
                                                     'started by Rasputin, so it was refused.</p>'),
 }
+
+
+def rasputin_select(*choices):
+    """The Rasputin theme's chooser (parent base, select-authenticator.ftl):
+    one form, each (execution, heading) choice a submit button."""
+    buttons = "".join(
+        f'<button class="rasp-choice-item" type="submit" name="authenticationExecution" value="{ex}">'
+        f'<div class="rasp-choice-body"><div class="rasp-choice-heading">{heading}</div></div></button>'
+        for ex, heading in choices)
+    return (f'<html><body data-page-id="login-select-authenticator" data-rasputin-theme="rasputin">'
+            f'<form id="kc-select-credential-form" class="rasp-form" action="{KC993}/authenticate?s=1" '
+            f'method="post"><div class="rasp-choices">{buttons}</div></form></body></html>').encode()
+
+
+# The second-step flow's choices in flow order (cp flows/definition.go:
+# ProviderPasskey, then ProviderSecurityKey) with their theme headings
+# (messages_en.properties webauthn-passwordless-display-name and
+# webauthn-display-name), then the authenticator app.
+P993["select-keys"] = rasputin_select(("ex-passkey", "Passkey"), ("ex-security-key", "Security key or passkey"),
+                                      ("ex-otp", "Authenticator app"))
+P993["select-no-key"] = rasputin_select(("ex-passkey", "Passkey"), ("ex-otp", "Authenticator app"))
 
 
 # The api door's 429 page while the source's previous credential post is
@@ -2207,6 +2236,112 @@ class ConsolePath(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.fake.posts[-2], {"authenticationExecution": "ex-otp"})
         self.assertIn("otp", self.fake.posts[-1])
+
+    # geekdojo/geekdojo-brain#998: the second-step passkey, on its own page
+    # or through try another way from another second step, choosing the
+    # security key over the passwordless passkey.
+    def enrolled_2fa(self):
+        self.create()
+        self.fake.script([P993["login"], None, P993["login"], P993["register-passkey"], None])
+        self.assertEqual(self.go("enrol", "passkey-2fa")[0], 0)
+        self.assertIn("passkey_2fa", self.account())
+
+    def last_door_post(self):
+        return [r for r in self.fake.requests if r[0] == "POST" and r[1] == "sso-c993.local"][-1]
+
+    def test_password_passkey_takes_the_security_key_on_its_page_or_from_another_second_step(self):
+        self.enrolled_2fa()
+        # TC-998-37: the page shown directly; no detour.
+        before = len(self.fake.posts)
+        self.fake.script([P993["login"], P993["webauthn-authn"], None])
+        code, out = self.go("sign-in", "password-passkey")
+        self.assertEqual(code, 0, out)
+        self.assertIn("pages=login-login,login-webauthn-authenticate", out)
+        posted = self.fake.posts[before:]
+        self.assertFalse([p for p in posted if "authenticationExecution" in p or "tryAnotherWay" in p], posted)
+        self.assertEqual(self.last_door_post()[3].get("f"), "webauth")
+        client = json.loads(passkey.b64url_decode(posted[-1]["clientDataJSON"]))
+        self.assertEqual((client["challenge"], client["origin"]), ("c2Vjb25kLXN0ZXAtOTk4", DOOR993))
+        stored = self.account()["last_assertion"]
+        self.assertIn("clientDataJSON", stored)
+        self.assertEqual({n: posted[-1].get(n) for n in stored}, stored)
+
+        # TC-998-38: another second step first; try another way, then the
+        # security key, not the passwordless passkey listed before it.
+        self.fake.script([P993["login"], P993["otp-instead"], P993["select-keys"], P993["webauthn-authn"], None])
+        code, out = self.go("sign-in", "password-passkey")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.posts[-3], {"tryAnotherWay": "on"})
+        self.assertEqual(self.fake.posts[-2], {"authenticationExecution": "ex-security-key"})
+        self.assertIn("clientDataJSON", self.fake.posts[-1])
+        self.assertEqual(self.last_door_post()[3].get("f"), "webauth")
+        self.assertIn("pages=login-login,login-login-otp,login-select-authenticator,login-webauthn-authenticate", out)
+
+        # TC-998-39: a chooser with no security key is a failed fact.
+        before = len(self.fake.posts)
+        self.fake.script([P993["login"], P993["otp-instead"], P993["select-no-key"]])
+        code, out = self.go("sign-in", "password-passkey")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL fact=a security key or passkey offered: "
+                      "The other ways to sign in did not include a security key or passkey.", out)
+        self.assertNotEqual(self.last_door_post()[3].get("f"), "webauth")
+        self.assertFalse([p for p in self.fake.posts[before:] if p.get("authenticationExecution") == "ex-passkey"])
+
+    # TC-998-40 (F-998-29): a second step with no try-another-way form is
+    # Inconclusive, naming the page and the missing form.
+    def test_a_second_step_offering_no_other_way_is_inconclusive_for_the_passkey(self):
+        self.enrolled_2fa()
+        for verb in (("sign-in", "password-passkey"), ("negative", "bad-signature")):
+            with self.subTest(verb=verb):
+                self.fake.script([P993["login"], P993["otp"]])
+                code, out = self.go(*verb)
+                self.assertEqual(code, 2, out)
+                self.assertIn("INCONCLUSIVE", out)
+                self.assertIn("The page login-login-otp has no form kc-select-try-another-way-form.", out)
+                self.assertNotEqual(self.last_door_post()[3].get("f"), "webauth")
+
+    def test_webauthn_negative_takes_the_security_key_on_its_page_or_from_another_second_step(self):
+        self.enrolled_2fa()
+        self.fake.script([P993["login"], P993["webauthn-authn"], None])
+        self.assertEqual(self.go("sign-in", "password-passkey")[0], 0)
+        # TC-998-41: the page shown directly.
+        before = len(self.fake.posts)
+        self.fake.script([P993["login"], P993["webauthn-authn"], P993["webauthn-error"]])
+        code, out = self.go("negative", "bad-signature")
+        self.assertEqual(code, 0, out)
+        self.assertIn("refused: the page login-webauthn-error", out)
+        self.assertEqual(self.last_door_post()[3].get("f"), "webauth")
+        self.assertFalse([p for p in self.fake.posts[before:] if "authenticationExecution" in p])
+        detour = [P993["login"], P993["otp-instead"], P993["select-keys"], P993["webauthn-authn"],
+                  P993["webauthn-error"]]
+        # TC-998-42: through another second step, choosing the security key.
+        self.fake.script(detour)
+        code, out = self.go("negative", "bad-signature")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.posts[-2], {"authenticationExecution": "ex-security-key"})
+        self.assertIn("refused: the page login-webauthn-error", out)
+        self.assertEqual(self.last_door_post()[3].get("f"), "webauth")
+        # TC-998-43: replay posts the stored assertion unchanged after the detour.
+        stored = self.account()["last_assertion"]
+        self.fake.script(detour)
+        code, out = self.go("negative", "replay")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.posts[-2], {"authenticationExecution": "ex-security-key"})
+        self.assertEqual({n: self.fake.posts[-1][n] for n in stored}, stored)
+        self.assertIn("refused: the page login-webauthn-error", out)
+        # TC-998-44: no second step after the password stays a failed page
+        # fact, never an inconclusive.
+        self.fake.script([P993["login"], P993["error"]])
+        code, out = self.go("negative", "bad-signature")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL fact=page:", out)
+        self.assertIn("(login-error) where the client expected login-webauthn-authenticate", out)
+        self.fake.script([P993["login"], None])
+        code, out = self.go("negative", "bad-signature")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL fact=page: The server finished the sign-in where the client expected the page "
+                      "login-webauthn-authenticate.", out)
+        self.assertNotIn("Traceback", "".join(self.outputs[-2:]))
 
     # The api door holds one credential post per source until its next drain
     # pass (cp door/policy/throttle.go), so the post after a password or code
