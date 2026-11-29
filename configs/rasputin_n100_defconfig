@@ -213,13 +213,19 @@ BR2_TARGET_ROOTFS_SQUASHFS=y
 BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
 
 # Global patch directory: patches/<package>/<version>/*.patch are applied after
-# Buildroot's own package patches. It carries systemd's upstream revert
-# 658e5ac06f80 (in 258.8): systemd 258.5-258.7 let resolved take its own
-# looped-back mDNS replies as a rival's, so restarting resolved could rename the
-# host and lose its .local name (geekdojo/geekdojo-brain#1067). The 258.7/
-# subdirectory applies only while Buildroot's SYSTEMD_VERSION is 258.7; delete
-# it when the pin moves to systemd >= 258.8. ci.yml's resolved-mdns-loopback job
-# checks the patched source for both defconfigs.
+# Buildroot's own package patches. Its systemd/258.7/ subdirectory applies only
+# while Buildroot's SYSTEMD_VERSION is 258.7, and carries two patches with
+# different expiries:
+#  - 0001, upstream's revert 658e5ac06f80 (in 258.8): systemd 258.5-258.7 let
+#    resolved take its own looped-back mDNS replies as a rival's, so restarting
+#    resolved could rename the host and lose its .local name
+#    (geekdojo/geekdojo-brain#1067). Obsolete once the pin is systemd >= 258.8.
+#  - 0002, a backport of upstream's a36c078fa1fd: the DHCP client's renew socket
+#    was bound to the leased address, so it missed a DHCPNAK broadcast while
+#    renewing and kept its old address until T2 (geekdojo/geekdojo-brain#1162).
+#    258.8, 258.9 and 262.2 lack the fix: port it to the new version, never drop
+#    it, until the pin includes a36c078 (v263-rc1 or later).
+# ci.yml's systemd-patches job checks the patched source for both defconfigs.
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_RASPUTIN_PATH)/board/rasputin/common/patches"
 
 # --- overlay + hooks (shared across both arches) ---

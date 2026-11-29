@@ -250,9 +250,16 @@ jobs:
       # handles replies (geekdojo/geekdojo-brain#1067), on fixtures shaped like
       # systemd 258.8 (fixed) and 258.7 (broken), plus every input it must refuse
       # to decide on. The check itself runs on the real, patched source in the
-      # resolved-mdns-loopback job below.
+      # systemd-patches job below.
       - name: resolved mDNS loopback check tests
         run: sh test/resolved-mdns-loopback-test.sh
+      # The check that the DHCP client binds its renew socket to INADDR_ANY, so it
+      # receives a DHCPNAK broadcast while renewing (geekdojo/geekdojo-brain#1162),
+      # on fixtures shaped like systemd 258.7 with and without patch 0002, plus
+      # every input it must refuse to decide on. The check itself runs on the
+      # real, patched source in the systemd-patches job below.
+      - name: DHCP renew NAK check tests
+        run: sh test/dhcp-renew-nak-test.sh
       # squashfs-tools for the kernel-match tests' bundle-kernel-match cases,
       # which build a real squashfs rootfs. Through the package cache, bounded
       # (the shared ci-debs action in geekdojo/.github says why).
@@ -727,21 +734,26 @@ jobs:
   # systemd 258.5-258.7 let resolved take its own looped-back mDNS replies as a
   # rival's, so restarting resolved while the host's name was being probed
   # renamed the host and lost its .local name (geekdojo/geekdojo-brain#1067).
-  # The image carries upstream's revert as a Buildroot global patch, keyed to
-  # systemd 258.7. A defconfig that drops BR2_GLOBAL_PATCH_DIR, a patch that
-  # stops applying, or a Buildroot bump to a systemd with the regression and no
-  # patch for its version would all look identical in a build, so this job has
-  # each defconfig's pinned Buildroot download, extract and patch systemd
-  # exactly as the image build does (no toolchain needed), then runs the
-  # source check on what it produced.
-  resolved-mdns-loopback:
+  # And systemd up to v262 binds the DHCP client's renew socket to the leased
+  # address, so a node misses the DHCPNAK a router broadcasts when it refuses a
+  # renewal (for example after a new reservation) and keeps its old address
+  # until T2, hours later (geekdojo/geekdojo-brain#1162).
+  # The image carries upstream's fixes (the revert 658e5ac06f80 and a backport
+  # of a36c078fa1fd) as Buildroot global patches, keyed to systemd 258.7. A
+  # defconfig that drops BR2_GLOBAL_PATCH_DIR, a patch that stops applying, or a
+  # Buildroot bump to a systemd with either bug and no patch for its version
+  # would all look identical in a build, so this job has each defconfig's
+  # pinned Buildroot download, extract and patch systemd exactly as the image
+  # build does (no toolchain needed), then runs both source checks on what it
+  # produced.
+  systemd-patches:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       # The same pinned checkout release.yml uses.
       - name: Check out the pinned Buildroot
         run: ./scripts/init-buildroot.sh
-      - name: Each defconfig's patched systemd drops looped-back mDNS packets
+      - name: Each defconfig's patched systemd drops looped-back mDNS packets and receives a DHCPNAK while renewing
         run: |
           fail=0
           for sku in rpi n100; do
@@ -753,11 +765,12 @@ jobs:
               if [ -d "$d" ]; then set -- "$@" "$d"; fi
             done
             if [ "$#" -ne 1 ]; then
-              echo "::error::resolved-mdns-loopback: The $sku build has $# systemd source directories under $out/build, where exactly one was expected, so its patched source cannot be checked."
+              echo "::error::systemd-patches: The $sku build has $# systemd source directories under $out/build, where exactly one was expected, so its patched source cannot be checked."
               fail=1
               continue
             fi
             sh test/resolved-mdns-loopback.sh "$1/src/resolve/resolved-mdns.c" || fail=1
+            sh test/dhcp-renew-nak.sh "$1/src/libsystemd-network/sd-dhcp-client.c" || fail=1
           done
           exit $fail
 

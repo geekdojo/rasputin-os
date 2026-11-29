@@ -9,7 +9,7 @@
 # the fixed shape (v258.8, or v258.7 with the patch) from the broken one (v258.7
 # unpatched), and it must fail, never pass, when it cannot decide. The fixtures
 # below are cut-down copies of on_mdns_packet() in those two shapes. Whether the
-# patch reaches the real source is the resolved-mdns-loopback job in ci.yml.
+# patch reaches the real source is the systemd-patches job in ci.yml.
 #
 # Run:  sh test/resolved-mdns-loopback-test.sh
 set -u
