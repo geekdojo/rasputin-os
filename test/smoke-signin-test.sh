@@ -125,16 +125,6 @@ check "a fact that holds: rc 0 on the round it holds" "$(yes_if test "$RC" = 0 -
 check "a fact that holds: no ::error::" "$(yes_if test "$(errors)" = 0)" "$OUT"
 
 echo "== the probes"
-fetch_200() { echo 200; }
-fetch_401() { echo 401; }
-fetch_none() { :; }
-OUT=$(ss_grant_probe fetch_200); RC=$?
-check "grant: 200 is waiting, named" "$(yes_if test "$RC" = 1 -a "$OUT" = "last /api/auth/me 200")" "rc=$RC $OUT"
-OUT=$(ss_grant_probe fetch_401); RC=$?
-check "grant: 401 holds" "$(yes_if test "$RC" = 0)" "rc=$RC $OUT"
-OUT=$(ss_grant_probe fetch_none); RC=$?
-check "grant: no answer is waiting, named 000" "$(yes_if test "$RC" = 1 -a "$OUT" = "last /api/auth/me 000")" "rc=$RC $OUT"
-
 guest() { printf '%s\r\n' "$GUEST_SAYS"; }
 for case in "marker=no totp=unknown|1|marker /run/systemd/timesync/synchronized is absent" \
 	"marker=yes totp=false|1|CONFIGURE_TOTP reads false" \
@@ -316,6 +306,65 @@ JOURNAL="$NR"
 OUT=$(ss_wait "the move recording" 3 0 mp ma); RC=$?
 check "TC-1012-09 not_ready alone keeps waiting until the ceiling" \
 	"$(holds '[ "$RC" = 1 ] && contains "never held in" "$OUT" && contains "(3 reads)" "$OUT"')" "rc=$RC $OUT"
+
+echo "== ss_session_admin (geekdojo/geekdojo-brain#1167)"
+# A session the smokes require still open and administrator: only a 200
+# whose roles include admin passes; each other answer fails, named.
+for c in '200 {"roles":["admin"],"sub":"s1"}|0|status=200 roles=admin' \
+	'200 {"roles":["viewer","admin"]}|0|status=200 roles=viewer,admin' \
+	'200 {"roles":["viewer"]}|1|status=200 roles=viewer' \
+	'200 {"roles":["administrator"]}|1|status=200 roles=administrator' \
+	'200 {"roles":[]}|1|status=200 roles=none' \
+	'200 {"sub":"s1"}|1|status=200 roles=none' \
+	'200 not json|1|status=200 roles=none' \
+	'401 {"roles":["admin"]}|1|status=401 roles=none' \
+	'- |1|status=000 roles=none'; do
+	answers "${c%%|*}"; rest=${c#*|}
+	OUT=$(ss_session_admin fetch_script "$TMP/me.body"); RC=$?
+	check "1167 ss_session_admin on '${c%%|*}': rc ${rest%%|*}, '${rest#*|}'" \
+		"$(yes_if test "$RC:$OUT" = "${rest%%|*}:${rest#*|}")" "rc=$RC $OUT"
+done
+answers '200 {"roles":["admin"],"sub":"s1"}'
+ss_session_admin fetch_script "$TMP/me.body" >/dev/null
+check "1167 ss_session_admin leaves the body for the caller's sub" \
+	"$(yes_if test "$(jq -r .sub "$TMP/me.body")" = s1)" "$(cat "$TMP/me.body" 2>&1)"
+
+echo "== ss_role_journal (geekdojo/geekdojo-brain#1167)"
+# Journal lines in the api's slog.TextHandler form (rasputin-control-plane
+# f3cdcd58: auth/signin.go:551, accounts/grant.go:156 and :184,
+# auth/rolechange.go:77, :91 and :63).
+GIVEN="time=t level=INFO msg=\"The first account was given administrator.\" component=auth event=firstadmin.granted sub=s1"
+GIVEN2="time=t level=INFO msg=\"The first account was given administrator.\" component=auth event=firstadmin.granted sub=s2"
+REFRESHED="time=t level=INFO msg=\"A role change refreshed the account's console sessions.\" component=auth event=rolechange.refreshed sub=s1 sessions=1"
+ENDED="time=t level=INFO msg=\"A role change ended the account's console sessions.\" component=auth event=rolechange.ended sub=s1 sessions=1"
+FAILED="time=t level=ERROR msg=\"A role change could not refresh the account's console sessions.\" component=auth event=rolechange.store_failed sub=s1 cause=store"
+GSTEP="time=t level=INFO msg=\"give: given\" job_id=j9 event=accounts.grant.step step=give outcome=given"
+GFAIL="time=t level=ERROR msg=\"give: failed\" job_id=j9 event=accounts.grant.failed step=give"
+GACCESS="time=t level=INFO msg=x job_id=j8 event=accounts.grant_access.step step=apply"
+for c in "$GIVEN
+$REFRESHED|s1|0|firstadmin=1 grant=0 ended=0 store_failed=0" \
+	"$GIVEN
+$GIVEN2|s1|0|firstadmin=1 grant=0 ended=0 store_failed=0" \
+	"$GIVEN|s2|0|firstadmin=0 grant=0 ended=0 store_failed=0" \
+	"$GIVEN|-|0|firstadmin=0 grant=0 ended=0 store_failed=0" \
+	"$GIVEN
+$ENDED|s1|1|firstadmin=1 grant=0 ended=1 store_failed=0" \
+	"$GIVEN
+$FAILED|s1|1|firstadmin=1 grant=0 ended=0 store_failed=1" \
+	"$GIVEN
+$GSTEP|s1|1|firstadmin=1 grant=1 ended=0 store_failed=0" \
+	"$GFAIL|s1|1|firstadmin=0 grant=1 ended=0 store_failed=0" \
+	"$GIVEN
+$GACCESS|s1|0|firstadmin=1 grant=0 ended=0 store_failed=0"; do
+	JOURNAL=${c%%|*} rest=${c#*|}
+	sub=${rest%%|*}; [ "$sub" = - ] && sub=""; rest=${rest#*|}
+	OUT=$(ss_role_journal journal "$sub"); RC=$?
+	check "1167 ss_role_journal, journal ending '$(printf '%s' "$JOURNAL" | tail -1 | sed 's/.*event=//')', sub '$sub': rc ${rest%%|*}, '${rest#*|}'" \
+		"$(yes_if test "$RC:$OUT" = "${rest%%|*}:${rest#*|}")" "rc=$RC $OUT"
+done
+OUT=$(ss_role_journal silent s1); RC=$?
+check "1167 ss_role_journal with no journal: rc 2, named" \
+	"$(yes_if test "$RC:$OUT" = "2:the api's journal did not answer")" "rc=$RC $OUT"
 
 echo "== ss_base_ceremony (TC-1012-11)"
 for c in '200 {"hasUsers":true,"userCount":1}|old|0' '200 {"hasUsers":false,"userCount":0}|old|0' \
