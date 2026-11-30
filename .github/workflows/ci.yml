@@ -487,9 +487,11 @@ jobs:
         run: sh test/identity-ready-test.sh
       # The boot smoke's first-run sign-in (geekdojo/geekdojo-brain#993,
       # TC-993-22): the signin.py wrapper's one ::error:: per failed step
-      # (exit 2 never a pass), and the door, clock-sync and grant polls
-      # naming their fact and last state when they run out, with a stub
-      # signin.py, stub probes and no clock. And the update smoke's move
+      # (exit 2 never a pass), the door and clock-sync polls naming their
+      # fact and last state when they run out, and the session and journal
+      # reads that hold the first account to #1167 (administrator from
+      # creation, no grant job, no session ended by a role change), with a
+      # stub signin.py, stub probes and no clock. And the update smoke's move
       # facts (geekdojo/geekdojo-brain#1012): TC-01's status record and
       # verdict, the move's journal fact, a wait its ALIVE ends, the base's
       # sign-in by its status shape, the shared doors file and the step

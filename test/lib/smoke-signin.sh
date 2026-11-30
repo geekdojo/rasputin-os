@@ -42,10 +42,27 @@
 #       clock-sync marker /run/systemd/timesync/synchronized, then the realm's
 #       CONFIGURE_TOTP read back as enabled: converge enables it only on a run
 #       that read the marker, so that is the converge after the marker.
-#   ss_grant_probe FETCH
-#       PROBE for the grant: FETCH prints the HTTP status GET /api/auth/me
-#       answers on the session the authenticator app's enrolment began with.
-#       The grant ends the account's sessions (C23), so 401 is the fact it ran.
+#   ss_session_admin FETCH BODY
+#       One read of a console session that must still be open and hold
+#       administrator: FETCH BODY writes the body of one GET /api/auth/me to
+#       BODY and prints its HTTP status (000, or nothing, when nothing
+#       answered). Prints `status=<code> roles=<a,b|none>` and returns 0 only
+#       on a 200 whose roles include admin. A role change refreshes an open
+#       console and ends no session (geekdojo/geekdojo-brain#1167, B6), so a
+#       session that answers anything else is the failure.
+#   ss_role_journal RUNNER SUB
+#       RUNNER 'journalctl -u rasputin-api -b ...' (ssh_guest on the smoke)
+#       gives this boot's api journal. Prints `the api's journal did not
+#       answer` and returns 2 when none came back; otherwise prints
+#       `firstadmin=N grant=N ended=N store_failed=N` and returns 0 only when
+#       grant, ended and store_failed are all 0. firstadmin counts SUB's
+#       SS_FIRSTADMIN lines (0 for an empty SUB), for the caller to
+#       assert; grant counts any
+#       accounts.grant_designated_role step or failure; ended and
+#       store_failed count the role-change sink's two session endings, for
+#       any account. Under #1167 the first account is administrator when its
+#       sign-up's callback completes, with no grant job, and a role change
+#       ends no session.
 #
 # The step sequence, which both smokes run (moved unchanged from
 # boot-smoke.sh for #1012):
@@ -54,10 +71,10 @@
 #                   the first failure stops every later step.
 #   sg_fail SENTENCE  the first failure, kept in SG_FAIL; later ones are not.
 #   sg_field KEY    KEY's value in the last signin.py line (rp_id, roles).
-#   me_status HOST PORT CA JAR
-#       The HTTP status GET https://HOST/api/auth/me answers on the cookie
-#       jar JAR, sent to 127.0.0.1:PORT and checked against CA; 000 when
-#       nothing answers.
+#   me_fetch HOST PORT CA JAR BODY
+#       One GET https://HOST/api/auth/me on the cookie jar JAR, sent to
+#       127.0.0.1:PORT and checked against CA: writes the body to BODY and
+#       prints the HTTP status, 000 when nothing answers.
 #   ss_doors_file CONSOLE_HOST APP_HOST OUT
 #       Writes signin.py's doors file to OUT: the home door
 #       https://sso-CONSOLE_HOST through the console https://CONSOLE_HOST,
@@ -116,17 +133,25 @@
 #               check every 60s once sign-in is ready (the local run on
 #               2026.11.4-dev.236 saw the check before readiness pass, and the
 #               next one 60s later).
-#   GRANT_TRIES GET /api/auth/me on the enrolment's session answering 401:
-#               the grant ends the account's sessions (C23). 30 reads, 60s,
-#               normally within a few.
 DOOR_TRIES=60
-GRANT_TRIES=30
 
 # The move's journal facts: rasputin-control-plane e8f75376
 # api/internal/identity/move/move.go:199 and :227, logged through logkit's
 # slog.TextHandler, so each attribute is key=value, in that order.
 SS_MOVE_RECORDED='event=identity.move.step step=record outcome=recorded'
 SS_MOVE_FAILED='event=identity.move.failed'
+
+# The role facts ss_role_journal counts: rasputin-control-plane f3cdcd58
+# api/internal/auth/signin.go:551 (the first account's give at its
+# callback), api/internal/accounts/grant.go:156 and :184 (each step and the
+# failure of accounts.grant_designated_role), and
+# api/internal/auth/rolechange.go:91 and :63-87 (the role-change sink ending
+# an account's console sessions, and its store failures, which end them
+# too). Logged through slog.TextHandler, event first and then sub.
+SS_FIRSTADMIN='event=firstadmin.granted sub='
+SS_GRANT_JOB='event=accounts.grant.'
+SS_ROLE_ENDED='event=rolechange.ended'
+SS_ROLE_FAILED='event=rolechange.store_failed'
 
 # The guest's half of ss_sync_probe, run as root over SSH. The Admin API is
 # read with the api's own identity client leaf, as converge reads it; the
@@ -202,10 +227,31 @@ ss_sync_probe() {
 	esac
 }
 
-ss_grant_probe() {
-	_sg_code=$("$1")
-	echo "last /api/auth/me ${_sg_code:-000}"
-	[ "$_sg_code" = 401 ]
+ss_session_admin() {
+	rm -f "$2"
+	_sa_code=$("$1" "$2" 2>/dev/null)
+	_sa_roles=""
+	[ "$_sa_code" = 200 ] && _sa_roles=$(jq -r 'if type == "object" and (.roles | type) == "array"
+		then [.roles[] | tostring] | join(",") else empty end' "$2" 2>/dev/null)
+	echo "status=${_sa_code:-000} roles=${_sa_roles:-none}"
+	[ "$_sa_code" = 200 ] || return 1
+	case ",$_sa_roles," in *,admin,*) return 0 ;; esac
+	return 1
+}
+
+ss_role_journal() {
+	_rj=$("$1" 'journalctl -u rasputin-api -b -o cat --no-pager' 2>/dev/null | tr -d '\r')
+	if [ -z "$_rj" ]; then
+		echo "the api's journal did not answer"
+		return 2
+	fi
+	_rj_first=0
+	[ -z "$2" ] || _rj_first=$(printf '%s\n' "$_rj" | grep -cF "$SS_FIRSTADMIN$2")
+	_rj_grant=$(printf '%s\n' "$_rj" | grep -cF "$SS_GRANT_JOB")
+	_rj_ended=$(printf '%s\n' "$_rj" | grep -cF "$SS_ROLE_ENDED")
+	_rj_failed=$(printf '%s\n' "$_rj" | grep -cF "$SS_ROLE_FAILED")
+	echo "firstadmin=$_rj_first grant=$_rj_grant ended=$_rj_ended store_failed=$_rj_failed"
+	[ "$_rj_grant" = 0 ] && [ "$_rj_ended" = 0 ] && [ "$_rj_failed" = 0 ]
 }
 
 # ----------------------------------------------------- the step sequence ----
@@ -216,8 +262,8 @@ sg() { [ -z "$SG_FAIL" ] || return 1; smoke_signin "$@" || { sg_fail "signin.py 
 
 sg_field() { printf '%s\n' "$SS_LINE" | tr ' ' '\n' | sed -n "s/^$1=\\(.*\\);\$/\\1/p" | head -1; }
 
-me_status() {
-	curl -s -o /dev/null -w '%{http_code}' --connect-to "$1:443:127.0.0.1:$2" \
+me_fetch() {
+	curl -s -o "$5" -w '%{http_code}' --connect-to "$1:443:127.0.0.1:$2" \
 		--cacert "$3" -b "$4" --max-time 5 "https://$1/api/auth/me" || true
 }
 

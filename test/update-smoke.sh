@@ -113,10 +113,13 @@
 #      for); the move Job's record in the api's journal, a move failure other
 #      than not_ready ending the wait; the bridge (signin.py bridge, the old
 #      passkey setting a generated first password and email); a
-#      password-only sign-in through the console with roles none, saving its
-#      recovery codes; a passkey through the launcher at sso-updsmoke.local;
-#      the grant ending that session; a password and recovery code sign-in
-#      with admin; and the password alone refused. The legacy sign-in is not
+#      password-only sign-in through the console as administrator, saving
+#      its recovery codes (the one pre-update operator is administrator from
+#      import, geekdojo/geekdojo-brain#1167); a passkey through the launcher
+#      at sso-updsmoke.local; both of those sessions still administrator
+#      after it, and the api's journal with no grant job and no session
+#      ended by a role change; a password and recovery code sign-in with
+#      admin; and the password alone refused. The legacy sign-in is not
 #      run on boot 2: the new api has no legacy routes. A refusal fails the
 #      run, so publish does not run. The client's state, its needles (the
 #      first password among them) and the CA live only in $WORK/operator,
@@ -437,16 +440,22 @@ move_alive() {
 	qemu_alive || { echo "QEMU is gone"; return 1; }
 	ss_move_alive ssh_guest
 }
-enrol_me() { me_status "$CONSOLE_HOST" "$HTTPS_PORT" "$WORK/operator/mesh-ca.pem" "$WORK/operator/enrol.jar"; }
-grant_probe() { ss_grant_probe enrol_me; }
+# signin_me and enrol_me — one GET /api/auth/me on the password sign-in's
+# session and on the passkey enrolment's, the body written to $1
+# (ss_session_admin's FETCH).
+signin_me() { me_fetch "$CONSOLE_HOST" "$HTTPS_PORT" "$WORK/operator/mesh-ca.pem" "$WORK/operator/signin.jar" "$1"; }
+enrol_me() { me_fetch "$CONSOLE_HOST" "$HTTPS_PORT" "$WORK/operator/mesh-ca.pem" "$WORK/operator/enrol.jar" "$1"; }
 # needle_count — the lines of the operator's needles file.
 needle_count() { _nc=$(grep -c . "$WORK/operator/needles" 2>/dev/null); echo "${_nc:-0}"; }
 
 # move_sequence — boot 2 on amd64 from an old base (#1012): sign-in ready,
 # the door (converge has run), the move Job's record, the bridge with a
-# first password, a password-only sign-in without the role (the recovery
-# codes saved), a passkey through the launcher, the grant, a password and
-# recovery code sign-in as administrator, and the password alone refused. Each step needs
+# first password, a password-only sign-in as administrator (the recovery
+# codes saved; #1167: the one pre-update operator is administrator from
+# import), a passkey through the launcher, both sessions still administrator
+# and no grant job or role change ending a session in the api's journal, a
+# password and recovery code sign-in as administrator, and the password
+# alone refused. Each step needs
 # the one before it, so the first failure stops the rest (sg, SG_FAIL), and
 # the caller reports it as one fail.
 move_sequence() {
@@ -476,15 +485,23 @@ move_sequence() {
 		return
 	fi
 	echo "boot 2: the operator's needles after the bridge: $(needle_count)"
-	sg sign-in password || return
-	[ "$(sg_field roles)" = none ] \
-		|| { sg_fail "the moved account's password alone signed in with roles '$(sg_field roles)', not none"; return; }
+	sg sign-in password --jar "$WORK/operator/signin.jar" || return
+	MOVE_FIRST_ROLES=$(sg_field roles)
+	case ",$MOVE_FIRST_ROLES," in
+		*,admin,*) ;;
+		*) sg_fail "the moved account's first password sign-in holds the roles '${MOVE_FIRST_ROLES:-none}', with no admin: the one pre-update operator must be administrator from import"; return ;;
+	esac
 	sg enrol passkey --jar "$WORK/operator/enrol.jar" || return
 	MOVE_RPID=$(sg_field rp_id)
 	[ "$MOVE_RPID" = "sso-$CONSOLE_HOST" ] \
 		|| { sg_fail "the passkey was made for '${MOVE_RPID:-no RP ID}', not sso-$CONSOLE_HOST"; return; }
-	ss_wait "the grant ending the enrolment's console session" "$GRANT_TRIES" 2 grant_probe qemu_alive \
-		|| { sg_fail "the grant never ended the enrolment's session"; return; }
+	# (#1167) Adding a passkey grants nothing and ends no session.
+	for _jar in signin enrol; do
+		_kept=$(ss_session_admin "${_jar}_me" "$WORK/operator/$_jar.me") \
+			|| { sg_fail "GET /api/auth/me on the $_jar session answered $_kept after the passkey was added, expected status=200 with admin: an enrolment must end no session, and the moved account must stay administrator"; return; }
+	done
+	MOVE_JOURNAL=$(ss_role_journal ssh_guest "") \
+		|| { sg_fail "the api's journal for boot 2 says '$MOVE_JOURNAL', expected grant=0 ended=0 store_failed=0: no grant job and no session ended by a role change"; return; }
 	sg sign-in recovery-code || return
 	MOVE_ROLES=$(sg_field roles)
 	case ",$MOVE_ROLES," in
@@ -700,7 +717,7 @@ if boot 2; then
 	if [ "$ARCH" = amd64 ] && [ "$BASE_CEREMONY" = old ] && api_https_wait; then
 		move_sequence
 		if [ -z "$SG_FAIL" ]; then
-			pass "boot 2: the move of $OPERATOR, the bridge, the password-only sign-in (roles none), a passkey at $MOVE_RPID, the grant, the recovery-code sign-in (roles $MOVE_ROLES) and the password alone refused"
+			pass "boot 2: the move of $OPERATOR, the bridge, the password-only sign-in (roles $MOVE_FIRST_ROLES), a passkey at $MOVE_RPID with both sessions still administrator and the journal saying $MOVE_JOURNAL, the recovery-code sign-in (roles $MOVE_ROLES) and the password alone refused"
 		else
 			fail "boot 2: the move of the pre-update operator $OPERATOR stopped: $SG_FAIL"
 		fi

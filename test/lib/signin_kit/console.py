@@ -17,8 +17,7 @@ an authorization request or touches a token:
            key. A sign-in's return must set __Host-rasputin-session, and
            GET /api/auth/me must then answer 200 naming the account; its roles
            are reported. An action's return mints no session (#1150), and is
-           not read with /me: the grant it may submit ends the account's
-           sessions on its own time, so the caller waits on that fact itself.
+           not read with /me.
   enrol    with a console session in the jar, POST the sign-in-methods route
            (data from the doors file, with its method map) with JSON
            {"method": m}; the 200's `next` is GET in the same jar, and its 303
@@ -177,8 +176,10 @@ class ConsoleClient:
     launches = True
     # The api holds the verifier: a wrong or absent one cannot be driven.
     own_exchange = False
-    # The real flow refuses a privileged account's password alone by asking
-    # for its second step (cp firstrun_functional_test.go's TC-990-03).
+    # The real flow refuses the password alone of an account that holds a
+    # second step by asking for it (cp flows/definition.go signIn's
+    # second-step sub-flows, keyed on the account's second-step marker and
+    # on no role since geekdojo/geekdojo-brain#1167).
     password_alone_refused = pages.SECOND_STEP_PAGES
 
     def __init__(self, transport, state, origin, methods_route, methods):

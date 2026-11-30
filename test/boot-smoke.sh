@@ -110,9 +110,9 @@ SSH_PORT=12222
 # its worst case adds 120s to the ceilings above, still inside the qemu
 # timeout for the reason given there.
 # The first-run sign-in (geekdojo/geekdojo-brain#993, amd64 only), after the
-# realm wait, waits on three facts, each polled 2s apart and ended the moment
-# it holds: DOOR_TRIES and GRANT_TRIES, which test/lib/smoke-signin.sh sets
-# and explains because the update smoke waits on them too, and
+# realm wait, waits on two facts, each polled 2s apart and ended the moment
+# it holds: DOOR_TRIES, which test/lib/smoke-signin.sh sets and explains
+# because the update smoke waits on it too, and
 #   SYNC_TRIES  the guest's clock-sync marker, then the realm offering
 #               CONFIGURE_TOTP (converge enables it only on a run that read
 #               the marker): 30 reads, 60s, normally the first.
@@ -559,11 +559,12 @@ smoke_fetch() {
     -b "$SR_JAR" --max-time 5 -o "$WORK/alerts.body" -w '%{http_code}' \
     "https://${CONSOLE_HOST}/api/alerts" || true)" "$WORK/alerts.body"
 }
-# enrol_me — GET /api/auth/me's status on the authenticator enrolment's
-# session, for the grant wait.
-enrol_me() { me_status "$CONSOLE_HOST" "$HTTPS_PORT" "$MESH_CA_PEM" "$SERIAL_DIR/enrol.jar"; }
+# signup_me and enrol_me — one GET /api/auth/me on the sign-up's session
+# and on the session the authenticator app's enrolment began with, the body
+# written to $1 (ss_session_admin's FETCH).
+signup_me() { me_fetch "$CONSOLE_HOST" "$HTTPS_PORT" "$MESH_CA_PEM" "$SERIAL_DIR/signup.jar" "$1"; }
+enrol_me() { me_fetch "$CONSOLE_HOST" "$HTTPS_PORT" "$MESH_CA_PEM" "$SERIAL_DIR/enrol.jar" "$1"; }
 sync_probe() { ss_sync_probe ssh_guest; }
-grant_probe() { ss_grant_probe enrol_me; }
 
 # The first-run sign-in (geekdojo/geekdojo-brain#993, issue TC-01 to TC-03):
 # the customer's path, through the console at https://smoke1.local and its
@@ -573,10 +574,15 @@ grant_probe() { ss_grant_probe enrol_me; }
 # the one before it, so the first failure stops the sequence: SG_FAIL names
 # it, and the assertion after the kill reports it.
 #
-# Run here: create-account (and its recovery codes); the authenticator app and
-# a passkey through #1150's launcher, each after a fresh sign-in; the grant;
-# sign-out; password and code, passkey alone, and a recovery code; the
-# password alone refused; and the WebAuthn negatives at the home door, last.
+# Run here: create-account (and its recovery codes), administrator at the
+# end of the sign-up with a password and codes only; the authenticator app
+# and a passkey through #1150's launcher, each after a fresh sign-in, ending
+# neither the sign-up's session nor the enrolment's, with no grant job and no
+# role change ending a session (geekdojo/geekdojo-brain#1167; Bryce,
+# 2026-11-30: "The first account gets full admin at the time their account
+# is created."); sign-out; password and code, passkey alone, and a recovery
+# code; the password alone refused, because the account holds a second step;
+# and the WebAuthn negatives at the home door, last.
 # Not run here, by decision (dev-records 993 README, 2026-11-25):
 # pkce-wrong-verifier and pkce-absent, because the api holds the PKCE verifier
 # and a client cannot send a wrong or absent one (S256 and the exchange are
@@ -587,6 +593,11 @@ grant_probe() { ss_grant_probe enrol_me; }
 # through its discovery document instead.
 IR_RC="" IR_LAST="" IR_SECONDS="" ID_REPORT=""
 SG_FAIL="" SG_AT="" SG_ROLES="" SG_RPID="" SG_RPID2="" SG_NEG="" APP_CODE="" APP_ISSUER=""
+SG_SIGNUP="" SG_SUB="" SG_KEPT="" SG_JOURNAL=""
+# The pages the first account's sign-up shows, in order: the registration
+# form and the ask to save recovery codes, and nothing else (#1167: no
+# second step is asked for, and none is needed for administrator).
+SG_SIGNUP_PAGES="login-register,login-login-recovery-authn-code-config"
 SS_SIGNIN="$LIBDIR/signin.py" SS_STATE="$SERIAL_DIR/state" SS_DOORS="$SERIAL_DIR/doors.json" SS_CA="$MESH_CA_PEM"
 SS_CONNECT="127.0.0.1:${HTTPS_PORT}" SS_LABEL=owner
 # sg, sg_fail and sg_field, the step sequence, are test/lib/smoke-signin.sh's.
@@ -600,15 +611,50 @@ sign_in_sequence() {
   # The app door is named only as the negatives' wrong origin and RP ID.
   ss_wait "the console's sign-up reaching the door's registration form" "$DOOR_TRIES" 2 ss_door_probe die_if_qemu_gone \
     || { sg_fail "the door never showed its registration form"; return; }
-  sg create-account || return
-  case ",$(sg_field roles)," in *,admin,*) echo "::error::the account was made an administrator at creation, before any second step: $SS_LINE"; sg_fail "admin at creation"; return ;; esac
+  sg create-account --jar "$SERIAL_DIR/signup.jar" || return
+  # (#1167) Administrator when the sign-up's callback completes: the roles
+  # signin.py read from /api/auth/me on the new session, after a sign-up
+  # that showed only the registration form and the recovery codes.
+  SG_SIGNUP=$(sg_field roles)
+  case ",$SG_SIGNUP," in
+    *,admin,*) ;;
+    *) echo "::error::the first account holds the console roles '${SG_SIGNUP:-none}' at the end of its sign-up, with no admin: it must be administrator when its sign-up's callback completes, with a password and recovery codes only ($SS_LINE)"
+       sg_fail "not administrator at the end of the sign-up"; return ;;
+  esac
+  _pages=${SS_LINE##* pages=}
+  [ "$_pages" = "$SG_SIGNUP_PAGES" ] \
+    || { echo "::error::the first account's sign-up showed the pages '$_pages', expected exactly '$SG_SIGNUP_PAGES': a password and recovery codes only, with no second step asked for ($SS_LINE)"
+         sg_fail "the sign-up asked for more than a password and recovery codes"; return; }
+  _kept=$(ss_session_admin signup_me "$SERIAL_DIR/signup.me") \
+    || { echo "::error::GET /api/auth/me on the sign-up's own session answered $_kept right after the sign-up, expected status=200 with admin: the first account's give must reach the session it signed up with"
+         sg_fail "the sign-up's session is not administrator"; return; }
+  SG_SUB=$(jq -r '.sub // empty' "$SERIAL_DIR/signup.me" 2>/dev/null)
+  [ -n "$SG_SUB" ] \
+    || { echo "::error::GET /api/auth/me on the sign-up's session answered 200 with no sub, so the api's journal cannot be read for this account"
+         sg_fail "no sub for the first account"; return; }
   ss_wait "the clock-sync marker, then the realm offering CONFIGURE_TOTP" "$SYNC_TRIES" 2 sync_probe die_if_qemu_gone \
     || { sg_fail "the authenticator app was never offered"; return; }
   sg enrol totp --jar "$SERIAL_DIR/enrol.jar" || return
-  ss_wait "the grant ending the enrolment's console session" "$GRANT_TRIES" 2 grant_probe die_if_qemu_gone \
-    || { sg_fail "the grant never ended the enrolment's session"; return; }
   sg enrol passkey || return
   SG_RPID=$(sg_field rp_id)
+  # (#1167) Adding a second step grants nothing and ends no session: the
+  # sign-up's session and the session the authenticator app's enrolment
+  # began with both still answer as administrator, read here, after both
+  # enrolments and before sign-out (which ends a session on purpose).
+  for _jar in signup enrol; do
+    _kept=$(ss_session_admin "${_jar}_me" "$SERIAL_DIR/$_jar.me") \
+      || { echo "::error::GET /api/auth/me on the $_jar session answered $_kept after the authenticator app and the passkey were added, expected status=200 with admin: a second step's enrolment must end no session, and the first account must stay administrator"
+           sg_fail "the $_jar session did not survive the enrolments as administrator"; return; }
+  done
+  SG_KEPT="signup, enrol"
+  # (#1167) The api's journal for this boot: the first account's give at its
+  # callback, logged once; no accounts.grant_designated_role step; and no
+  # role change ending or failing to refresh a console session.
+  SG_JOURNAL=$(ss_role_journal ssh_guest "$SG_SUB"); _rc=$?
+  if [ "$_rc" != 0 ] || [ "${SG_JOURNAL%% *}" != firstadmin=1 ]; then
+    echo "::error::the api's journal for this boot, read after the enrolments, says '$SG_JOURNAL' for the first account $SG_SUB, expected firstadmin=1 grant=0 ended=0 store_failed=0: one give at the sign-up's callback, no grant job and no session ended by a role change"
+    sg_fail "the api's journal does not show the give at creation alone"; return
+  fi
   sg sign-out || return
   sg sign-in password-totp --jar "$SR_JAR" || return
   SG_ROLES=$(sg_field roles)
@@ -1137,11 +1183,11 @@ if [ "$ARCH" = amd64 ]; then
     || { echo "::error::the home door's passkey RP ID is '${SG_RPID:-none}' at enrolment and '${SG_RPID2:-none}' at sign-in, expected 'sso-${CONSOLE_HOST}': it did not derive from RASPUTIN_CLUSTER_ID"; exit 1; }
   case ",$SG_ROLES," in
     *,admin,*) ;;
-    *) echo "::error::the password-and-code sign-in after the grant holds the console roles '${SG_ROLES:-none}', with no admin: the first account did not become administrator"; exit 1 ;;
+    *) echo "::error::the password-and-code sign-in holds the console roles '${SG_ROLES:-none}', with no admin: the first account, administrator from its sign-up, did not stay administrator"; exit 1 ;;
   esac
   [ "$APP_CODE" = 200 ] && [ "$APP_ISSUER" = "https://${APP_HOST}/realms/rasputin" ] \
     || { echo "::error::the app door's discovery document at https://${APP_HOST} answered HTTP ${APP_CODE:-000} with the issuer '${APP_ISSUER:-none}', expected 200 and https://${APP_HOST}/realms/rasputin over a certificate the cluster's CA verifies"; exit 1; }
-  echo "first-run sign-in in ${SG_AT}s: the account was made with its recovery codes, added an authenticator app and a passkey through the launcher (RP ID $SG_RPID), became administrator only after the grant ended its sessions (roles $SG_ROLES), signed out, and signed in by password and code, by passkey (RP ID $SG_RPID2) and by recovery code; its password alone was refused, and the home door refused$SG_NEG"
+  echo "first-run sign-in in ${SG_AT}s: the account was made with a password and its recovery codes and was administrator at the end of its sign-up (roles $SG_SIGNUP), added an authenticator app and a passkey through the launcher (RP ID $SG_RPID) with its sessions ($SG_KEPT) still administrator and the journal saying $SG_JOURNAL, signed out, and signed in by password and code (roles $SG_ROLES), by passkey (RP ID $SG_RPID2) and by recovery code; its password alone was refused, and the home door refused$SG_NEG"
   echo "the app door answered its discovery document by its own name with the issuer $APP_ISSUER"
   # (b) The api's identity report (TC-974-21).
   [ "$ID_REPORT" = ready ] \
