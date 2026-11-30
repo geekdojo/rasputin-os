@@ -46,13 +46,13 @@
 #
 # WHY THIS VALUE
 #
-# 2026.11.4-dev.224 is the firewall dev build of the 2026.11.4 dev chain cut
-# from control-plane main 99f4b813, built from firewall main 64b0e3d0
-# (rasputin-openwrt-firewall PR #151, release run 46441850891). It carries
-# agent 2026.11.4-dev.240 -- the control-plane dev release this OS pins (CP
-# main 99f4b813, after control-plane PRs #620 to #623) -- plus the unchanged
+# 2026.11.4-dev.225 is the firewall dev build of the 2026.11.4 dev chain cut
+# from control-plane main f3cdcd58, built from firewall main 14a50fa5
+# (rasputin-openwrt-firewall PR #153, release run 46516104613). It carries
+# agent 2026.11.4-dev.241 -- the control-plane dev release this OS pins (CP
+# main f3cdcd58, after control-plane PRs #627 to #630) -- plus the unchanged
 # Snort rules pin 950899a8 (Talos republish 2026-11-25) and the rolling
-# OpenWrt 25.12.6 feed. Dev bakes dev. The previous pin was 2026.11.4-dev.223.
+# OpenWrt 25.12.6 feed. Dev bakes dev. The previous pin was 2026.11.4-dev.224.
 #
 # History: 2026.09.4-dev.127 was the first pin -- the FIRST firewall release
 # that publishes manifest.json.sig (dev.126 and earlier ship no sig asset).
@@ -90,6 +90,7 @@
 # 2026.11.2 (stable) was the pin of the 2026.11.2 stable OS.
 # On the 2026.11.3 dev line: dev.217 (OS dev.393), dev.218 (OS dev.394).
 # 2026.11.3 (stable) was the pin of the 2026.11.3 stable OS.
-# On the 2026.11.4 dev line: dev.222 (OS dev.406), dev.223 (OS dev.407).
+# On the 2026.11.4 dev line: dev.222 (OS dev.406), dev.223 (OS dev.407),
+# dev.224 (OS dev.408).
 #
-2026.11.4-dev.224
+2026.11.4-dev.225
