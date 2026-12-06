@@ -18,26 +18,50 @@
 #   - each published release newer than the pin, with its S17 class and the
 #     SECURITY items from its release notes.
 #
-# Ids listed in the baseline file are suppressed. Detect-only: it never bumps
-# anything. Standard library only; no network, no clock, no environment.
+# The helpers it shares with the identity watch live in watch_common.py,
+# next to it. Ids listed in the baseline file are suppressed. Detect-only: it
+# never bumps anything. Standard library only; no network, no clock, no
+# environment.
 #
 # Output: the issue section on --out (an empty file when nothing is new), the
 # count of new findings on stdout, one summary line on stderr. Exit 0, or 2 on
 # a refusal, which is one `::error::` sentence on stderr and no --out file.
 
-import argparse
-import json
+import importlib.util
+import os
 import re
 import sys
 
-VERSION_RE = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)")
+# Loading the shared module must not leave a __pycache__ in scripts/.
+sys.dont_write_bytecode = True
+
+
+def _load_common():
+    """scripts/watch_common.py, loaded by path: `python3 -I` does not put
+    this script's folder on sys.path."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watch_common.py")
+    spec = importlib.util.spec_from_file_location("watch_common", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_common = _load_common()
+Refusal = _common.Refusal
+parse_version = _common.parse_version
+fmt_version = _common.fmt_version
+affects = _common.affects
+advisory_findings = _common.advisory_findings
+read_baseline = _common.read_baseline
+read_list = _common.read_list
+strip_links = _common.strip_links
+response_target = _common.response_target
+actions_escape = _common.actions_escape
+_Parser = _common._Parser
+
 SECURITY_HEADING_RE = re.compile(r"^(#{1,6})\s*security\s*:?\s*$", re.IGNORECASE)
 HEADING_RE = re.compile(r"^(#{1,6})(\s|$)")
 BULLET_RE = re.compile(r"^\s*[*+-]\s+(.*)$")
-MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-AUTOLINK_RE = re.compile(r"<(https?://[^>\s]+)>")
-# Trailing sentence punctuation is not part of the URL.
-BARE_URL_RE = re.compile(r"(?<![`\w])(https?://[^\s`<>]*[^\s`<>.,;:!?)])")
 
 NO_SECURITY_SECTION = "The release notes have no SECURITY section."
 
@@ -48,122 +72,6 @@ CLASS_MINOR_ZERO = (
 )
 CLASS_MINOR_LATER = "new minor at x.y.1 or later"
 
-TRIAGE = "triage within 2 working days"
-TARGET_URGENT = (
-    "if reachable, a dev build within 7 days and an out-of-cycle stable "
-    "release within 14 days, with an operator alert; otherwise the next "
-    "scheduled update, within 30 days"
-)
-TARGET_SCHEDULED = "the next scheduled update, within 30 days"
-
-
-class Refusal(Exception):
-    """An input the watch cannot trust; the message is a sentence."""
-
-
-def parse_version(s):
-    """X.Y.Z with an optional leading v, as an int tuple; anything else None."""
-    if not isinstance(s, str):
-        return None
-    m = VERSION_RE.fullmatch(s)
-    if m is None:
-        return None
-    return tuple(int(part) for part in m.groups())
-
-
-def fmt_version(v):
-    return "%d.%d.%d" % v
-
-
-def patched_list(patched_versions):
-    """The parseable versions of a `patched_versions` string."""
-    if not isinstance(patched_versions, str):
-        return []
-    parsed = (parse_version(p.strip()) for p in patched_versions.split(","))
-    return [p for p in parsed if p is not None]
-
-
-def affects(pin, patched_versions):
-    """Whether an advisory entry with these patched versions affects pin.
-
-    The pin is cleared only by a patched version on its own major.minor line
-    at or below it, or when every patched version is on an older line.
-    `vulnerable_version_range` is never consulted: upstream writes ranges
-    such as `<2.7.1, <2.6.4`, which under GHSA's AND reading would clear a
-    vulnerable 2.7.0. No parseable patched version means affected (fail
-    closed).
-    """
-    patched = patched_list(patched_versions)
-    if not patched:
-        return True
-    line = pin[:2]
-    if any(p[:2] == line and p <= pin for p in patched):
-        return False
-    if all(p[:2] < line for p in patched):
-        return False
-    return True
-
-
-def read_baseline(path):
-    """Ids from the baseline file, ignoring blank lines and '#' lines."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except FileNotFoundError:
-        raise Refusal("The baseline file %s does not exist." % path) from None
-    except (OSError, UnicodeDecodeError) as e:
-        raise Refusal("The baseline file %s could not be read: %s." % (path, e)) from None
-    ids = set()
-    for line in lines:
-        line = line.strip()
-        if line and not line.startswith("#"):
-            ids.add(line)
-    return ids
-
-
-def read_list(path, what):
-    """A JSON list from path, or a Refusal naming the file."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
-        raise Refusal("The %s file %s does not exist." % (what, path)) from None
-    except (OSError, UnicodeDecodeError) as e:
-        raise Refusal("The %s file %s could not be read: %s." % (what, path, e)) from None
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        raise Refusal("The %s file %s is not valid JSON." % (what, path)) from None
-    if not isinstance(data, list):
-        raise Refusal("The %s file %s does not hold a JSON list." % (what, path))
-    return data
-
-
-def advisory_findings(advisories, pin, baseline):
-    """One finding per affecting ghsa_id that is not baselined, in input order.
-
-    An advisory is affected if any of its vulnerabilities[] entries is. One
-    with no entries at all is affected (fail closed). An advisory is
-    suppressed when its GHSA id or its CVE id is in the baseline.
-    """
-    by_id = {}
-    for adv in advisories:
-        ghsa = adv.get("ghsa_id")
-        entries = adv.get("vulnerabilities") or []
-        hit = not entries or any(affects(pin, e.get("patched_versions")) for e in entries)
-        if ghsa in by_id:
-            by_id[ghsa]["hit"] = by_id[ghsa]["hit"] or hit
-            continue
-        by_id[ghsa] = {"adv": adv, "hit": hit}
-    findings = []
-    for ghsa, rec in by_id.items():
-        adv = rec["adv"]
-        cve = adv.get("cve_id")
-        if not rec["hit"] or ghsa in baseline or (cve and cve in baseline):
-            continue
-        findings.append(adv)
-    return findings
-
 
 def release_class(pin, version):
     if version[:2] == pin[:2]:
@@ -171,13 +79,6 @@ def release_class(pin, version):
     if version[2] == 0:
         return CLASS_MINOR_ZERO
     return CLASS_MINOR_LATER
-
-
-def strip_links(text):
-    """Links reduced to plain text, so a public issue mentions no upstream PR."""
-    text = MD_LINK_RE.sub(r"\1", text)
-    text = AUTOLINK_RE.sub(r"\1", text)
-    return BARE_URL_RE.sub(r"`\1`", text)
 
 
 def security_items(body):
@@ -228,13 +129,6 @@ def release_findings(releases, pin, baseline):
         })
     findings.sort(key=lambda f: f["version"])
     return findings
-
-
-def response_target(severity):
-    """S17's response target; a missing severity is treated as critical."""
-    if severity in ("medium", "low"):
-        return "%s; %s." % (TRIAGE, TARGET_SCHEDULED)
-    return "%s; %s." % (TRIAGE, TARGET_URGENT)
 
 
 def ranges(adv, key):
@@ -304,16 +198,6 @@ def render(pin, adv, rel):
     )
     out.append("")
     return "\n".join(out)
-
-
-def actions_escape(s):
-    """Escape a workflow-command message so input cannot start a new command."""
-    return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-
-class _Parser(argparse.ArgumentParser):
-    def error(self, message):
-        raise Refusal("The arguments are not usable: %s." % message)
 
 
 def main(argv, stdout, stderr):
