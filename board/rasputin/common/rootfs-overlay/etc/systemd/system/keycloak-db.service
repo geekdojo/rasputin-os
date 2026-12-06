@@ -43,10 +43,14 @@ Group=postgres
 # The database's start time is not measured; 1 h is a chosen bound, the same
 # as the identity service's.
 TimeoutStartSec=1h
-# ExecStartPre= slots, in this order, for later items, ahead of the lines
-# below:
-#   Identity 5.4: identity-restore.sh (a staged restore)
-#   Identity 5.6: identity-rollback.sh (the version gate)
+# ExecStartPre= slots, in this order, ahead of the lines below:
+#   Identity 5.4: identity-restore.sh (a staged restore), a later item
+#   Identity 5.6 (geekdojo/geekdojo-brain#1009): the version gate. `+`, root:
+#   it reads the slot's versions and the data's, and on a fallback across a
+#   version bump puts #1008's pre-update copy back before the database
+#   starts, or refuses. No `-`: a refusal fails the start, so neither the
+#   database nor the identity service runs on data a newer release migrated.
+ExecStartPre=+/usr/lib/rasputin/identity/rasputin-identity-rollback.sh
 # Identity 2.7 (geekdojo/geekdojo-brain#975): first boot creates the data once,
 # on facts. The gate (`+`, root) decides from the data directory and `armed`,
 # prepares the staging directory and writes the outcome record; the init step

@@ -10,6 +10,7 @@
 #
 # The caller defines, before any call:
 #   pass MSG / fail MSG         one assertion's verdict (fail counts it)
+#   valid_version, ver_cmp      from the overlay's version-gate/version.sh
 #   signin VERB                 signin.py's legacy verb, SIGNIN_WHY on failure
 #   api_https_wait              0 once the api's HTTPS answers; fails itself
 #   identity_realm_wait N RUN ALIVE   0 once realm rasputin answers; IR_LAST
@@ -17,7 +18,9 @@
 #   console_scan                the secrets scan of the run's logs
 #   ssh_guest, qemu_alive       the guest's runner and the QEMU liveness check
 # and sets SIGNIN, WORK, HTTPS_PORT, OPERATOR, CONSOLE_HOST, APP_HOST,
-# OLD_VERSION, ARCH and BUDGET.
+# OLD_VERSION, ARCH and BUDGET; and, for the identity version gate's leg
+# (geekdojo/geekdojo-brain#1009), KC_PIN (the build's Keycloak version) and
+# CF3_COPY_LIB (test/lib/identity-copy.sh).
 #
 #   operator_env
 #       smoke-signin.sh's collaborators for the operator, which the move and
@@ -61,6 +64,30 @@
 #   needles_scan
 #       console_scan, whenever the sign-in client saved a secret (a non-empty
 #       $WORK/operator/needles), even when a later step failed.
+#   cf3_rollback_want BASE NEW COPY
+#       What the identity version gate's record must say on boot 3, on the
+#       base's slot after the fallback (#1009): `current` when NEW is not
+#       newer than BASE, `restored` when it is and COPY is yes (a pre-update
+#       copy was written in boot 1), `refused` when it is and COPY is no.
+#       A version that does not parse prints why and returns 2, so the
+#       caller ends the run.
+#   cf3_copy_boot1
+#       Boot 1, amd64, after the api has stopped (#1009): whether the base
+#       ships the identity version gate, read over SSH (CF3_GATE yes or no).
+#       When it does: the base's marker is read (CF3_BASE_KC), the identity
+#       database is stopped, and the pre-update copy is written to
+#       /var/lib/rasputin/identity-preupdate.tar by identity_copy_make (TEST
+#       HARNESS: the smoke's direct `rauc install` bypasses the api's
+#       copy_identity), one pass or one fail, CF3_COPY yes or no. When it does
+#       not: one ::notice::. When the fact or the base's marker cannot be
+#       read, CF3_WHY says so and it returns 2, so the caller ends the run.
+#       arm64 masks the identity service: nothing runs.
+#   cf3_gate_boot3
+#       Boot 3, when the base ships the gate: waits for the gate's record,
+#       then one pass or one fail on its outcome being cf3_rollback_want's;
+#       on `restored`, the set-aside copy 0600 0:0 and the marker at the
+#       base's version, each one pass or one fail. 2, with CF3_WHY, when
+#       cf3_rollback_want ends the run.
 
 operator_env() {
 	# shellcheck disable=SC2034 # read by smoke-signin.sh
@@ -142,4 +169,91 @@ status_record_end() {
 
 needles_scan() {
 	if [ -s "$WORK/operator/needles" ]; then console_scan; fi
+}
+
+cf3_rollback_want() {
+	for _cw_v in "$1" "$2"; do
+		valid_version "$_cw_v" || { echo "the identity version '$_cw_v' does not parse, so what the version gate must record after the fallback is unknown"; return 2; }
+	done
+	case "$(ver_cmp "$2" "$1"):$3" in
+		equal:* | older:*) echo current ;;
+		newer:yes) echo restored ;;
+		newer:no) echo refused ;;
+		*) echo "comparing the identity versions $2 and $1 failed, so what the version gate must record after the fallback is unknown"; return 2 ;;
+	esac
+}
+
+CF3_IDRB=/usr/lib/rasputin/identity/rasputin-identity-rollback.sh
+CF3_MARKER=/var/lib/rasputin/identity/keycloak-version
+CF3_COPY_PATH=/var/lib/rasputin/identity-preupdate.tar
+
+cf3_copy_boot1() {
+	CF3_GATE="" CF3_COPY=no CF3_BASE_KC="" CF3_WHY=""
+	[ "$ARCH" = amd64 ] || return 0
+	CF3_GATE=$(ssh_guest "if [ -f $CF3_IDRB ]; then echo yes; elif [ -e /usr/lib/rasputin ]; then echo no; fi" 2>/dev/null | tr -d '\r')
+	case "$CF3_GATE" in
+		yes) ;;
+		no)
+			echo "::notice::update-smoke ($ARCH): the base $OLD_VERSION has no identity version gate, so no pre-update identity copy is written and boot 3's gate check does not run (geekdojo/geekdojo-brain#1009)"
+			return 0
+			;;
+		*)
+			CF3_WHY="whether the base $OLD_VERSION ships the identity version gate could not be read over SSH (got '${CF3_GATE:-<nothing>}'), so what boot 3 should record is unknown"
+			return 2
+			;;
+	esac
+	CF3_BASE_KC=$(ssh_guest "cat $CF3_MARKER" 2>/dev/null | tr -d '\r')
+	valid_version "$CF3_BASE_KC" || {
+		CF3_WHY="the base $OLD_VERSION ships the identity version gate, but its marker $CF3_MARKER could not be read over SSH (got '${CF3_BASE_KC:-<nothing>}'), so what boot 3 should record is unknown"
+		return 2
+	}
+	if ssh_guest "systemctl stop keycloak-db.service
+$(cat "$CF3_COPY_LIB")
+identity_copy_make /var/lib/rasputin/identity-db/data '$CF3_BASE_KC' $CF3_COPY_PATH" >/dev/null 2>&1; then
+		CF3_COPY=yes
+		pass "boot 1: the pre-update identity copy at $CF3_BASE_KC was written to $CF3_COPY_PATH (TEST HARNESS: the direct rauc install bypasses the api's copy)"
+		_cc_got=$(ssh_guest "ls -ln $CF3_COPY_PATH | awk '{ print \$1, \$3 \":\" \$4 }'; tar -xOf $CF3_COPY_PATH identity/keycloak-version" 2>/dev/null | tr -d '\r')
+		if [ "$_cc_got" = "-rw------- 0:0
+$CF3_BASE_KC" ]; then
+			pass "boot 1: the copy is 0600 0:0 and its identity/keycloak-version is the base marker $CF3_BASE_KC"
+		else
+			fail "boot 1: the copy is not 0600 0:0 holding identity/keycloak-version $CF3_BASE_KC (got '$(printf '%s' "$_cc_got" | tr '\n' ' ')')"
+		fi
+	else
+		fail "boot 1: the pre-update identity copy could not be written to $CF3_COPY_PATH on $OLD_VERSION"
+	fi
+}
+
+cf3_record_probe() {
+	_cr=$(ssh_guest "sed -n 's/^outcome=//p' /run/rasputin-identity-rollback/outcome" 2>/dev/null | tr -d '\r')
+	[ -n "$_cr" ] && printf '%s\n' "$_cr"
+}
+
+cf3_gate_boot3() {
+	CF3_WHY=""
+	[ "$CF3_GATE" = yes ] || return 0
+	# shellcheck disable=SC2034 # read by the caller, which ends the run with it
+	_cg_want=$(cf3_rollback_want "$CF3_BASE_KC" "$KC_PIN" "$CF3_COPY") || { CF3_WHY=$_cg_want; return 2; }
+	if ! ss_wait "boot 3: the identity version gate's record" "$BUDGET" "$SS_POLL" cf3_record_probe qemu_alive >/dev/null; then
+		fail "boot 3: the identity version gate wrote no record on the old slot (want $_cg_want)"
+		return 0
+	fi
+	if [ "$SS_LAST" = "$_cg_want" ]; then
+		pass "boot 3: the identity version gate recorded $_cg_want (base $CF3_BASE_KC, update $KC_PIN, copy $CF3_COPY)"
+	else
+		fail "boot 3: the identity version gate recorded '$SS_LAST', want $_cg_want (base $CF3_BASE_KC, update $KC_PIN, copy $CF3_COPY)"
+	fi
+	[ "$_cg_want" = restored ] || return 0
+	_cg_aside=$(ssh_guest "ls -ln /var/lib/rasputin/identity-rolled-back.tar" 2>/dev/null | tr -d '\r' | awk '{ print $1, $3 ":" $4 }')
+	if [ "$_cg_aside" = "-rw------- 0:0" ]; then
+		pass "boot 3: the set-aside identity copy is 0600 0:0"
+	else
+		fail "boot 3: the set-aside identity copy is '${_cg_aside:-absent}', want -rw------- 0:0"
+	fi
+	_cg_m=$(ssh_guest "cat $CF3_MARKER" 2>/dev/null | tr -d '\r')
+	if [ "$_cg_m" = "$CF3_BASE_KC" ]; then
+		pass "boot 3: the identity version marker is the base's $CF3_BASE_KC"
+	else
+		fail "boot 3: the identity version marker is '${_cg_m:-<unread>}', want the base's $CF3_BASE_KC"
+	fi
 }

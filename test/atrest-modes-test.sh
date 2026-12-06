@@ -109,7 +109,8 @@ OPENBAO_ID=990
 # literals. 992 is the postgres user, 991 the keycloak user.
 IDENTITY_TLS="$VAR_RASPUTIN/tls/identity-server $VAR_RASPUTIN/tls/identity-db-server $VAR_RASPUTIN/tls/identity-api-client $VAR_RASPUTIN/tls/identity-door-client $VAR_RASPUTIN/tls/identity-db-client $VAR_RASPUTIN/tls/identity-repair-code"
 IDENTITY_DIRS="$VAR_RASPUTIN/identity-db $VAR_RASPUTIN/identity-db/data $VAR_RASPUTIN/keycloak $VAR_RASPUTIN/keycloak/data $VAR_RASPUTIN/identity $IDENTITY_TLS"
-IDENTITY_FILES="$VAR_RASPUTIN/identity/start-failures $VAR_RASPUTIN/trust/identity-ca.key $VAR_RASPUTIN/identity-preupdate.tar $VAR_RASPUTIN/identity-rolled-back.tar $VAR_RASPUTIN/tls/identity-db-client/leaf.pk8"
+# The version gate's marker and hold (geekdojo/geekdojo-brain#1009, TC-1009-16).
+IDENTITY_FILES="$VAR_RASPUTIN/identity/start-failures $VAR_RASPUTIN/identity/keycloak-version $VAR_RASPUTIN/identity/keycloak-version-hold $VAR_RASPUTIN/trust/identity-ca.key $VAR_RASPUTIN/identity-preupdate.tar $VAR_RASPUTIN/identity-rolled-back.tar $VAR_RASPUTIN/tls/identity-db-client/leaf.pk8"
 for d in $IDENTITY_TLS; do IDENTITY_FILES="$IDENTITY_FILES $d/leaf.key"; done
 POSTGRES_ID=992
 KEYCLOAK_ID=991
@@ -726,12 +727,13 @@ identity_cases() {
 	for f in $IDENTITY_FILES; do : >"$R$f"; chmod 0600 "$R$f"; done
 	umask 022
 	chgrp -R "$MYGID" "$R"
-	# 43 for the world, plus the eleven optional files, plus the sweep of
-	# identity/ visiting start-failures again: 55.
+	# 43 for the world, plus the thirteen optional files, plus the sweep of
+	# identity/ visiting start-failures, keycloak-version and
+	# keycloak-version-hold again: 59.
 	out=$(run_audit "$R"); rc=$?
 	ok "TC-973-06 a correct tree with every identity row passes" "$(yes_if passed "$rc" "$out")" "$out"
-	ok "TC-973-06 the verdict is exactly 'PASS checked=55'" \
-		"$(yes_if last_line_matches '^rasputin-atrest: PASS checked=55$' "$out")" "$out"
+	ok "TC-973-06 TC-1009-16 the verdict is exactly 'PASS checked=59'" \
+		"$(yes_if last_line_matches '^rasputin-atrest: PASS checked=59$' "$out")" "$out"
 	# The shipped inventory, unrewritten: the database's directories are held
 	# to 992 and the service's to 991, not to each other's or this user's.
 	out=$(audit_with "$INVENTORY" "$R" -u "$ME" -g "$MYGID"); rc=$?
@@ -765,6 +767,14 @@ identity_cases() {
 		chmod o-r "$R$p"
 		ok "TC-973-06 world access on $p is refused, naming it" \
 			"$(yes_if [ "$rc" -ne 0 ] && says "$p is $w, declared $want" "$out")" "$out"
+	done
+	# TC-1009-16: the version gate's marker and hold at 0644 are refused.
+	for p in "$VAR_RASPUTIN/identity/keycloak-version" "$VAR_RASPUTIN/identity/keycloak-version-hold"; do
+		chmod 0644 "$R$p"
+		out=$(run_audit "$R"); rc=$?
+		chmod 0600 "$R$p"
+		ok "TC-1009-16 $p at 0644 is refused, naming it" \
+			"$({ [ "$rc" -ne 0 ] && says "$p is 0644, declared 0600" "$out"; } && echo 0 || echo 1)" "$out"
 	done
 	# The directories are required.
 	for p in $IDENTITY_DIRS; do
@@ -1247,6 +1257,14 @@ openbao-rolled-back.tar 0600 optional 0 0 3
 openbao/.rasputin-rollback-new 0700 optional 990 990 5
 openbao/.rasputin-rollback-old 0700 optional 0 0 3
 EOF_RB
+# TC-1009-16: the identity version gate's rows (geekdojo/geekdojo-brain#1009).
+while read -r rel want; do
+	ok "TC-1009-16 the inventory declares $VAR_RASPUTIN/$rel as '$want'" \
+		"$(yes_if [ "$(inv_row "$VAR_RASPUTIN/$rel")" = "$want" ])" "inventory: $(inv_row "$VAR_RASPUTIN/$rel")"
+done <<'EOF_IR'
+identity/keycloak-version 0600 optional 0 0 3
+identity/keycloak-version-hold 0600 optional 0 0 3
+EOF_IR
 # TC-1132-12: the roll-forward's rows (geekdojo/geekdojo-brain#1132): the
 # state directory required and as its d line says, root 0700; the four state
 # files root 0600; the unpacked old tree the store's, the moved-aside entries

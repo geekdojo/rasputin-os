@@ -461,6 +461,18 @@ jobs:
         env:
           REQUIRE_BUSYBOX: "1"
         run: sh test/store-rollback-test.sh
+      # The identity service's version gate (geekdojo/geekdojo-brain#1009):
+      # every branch of rasputin-identity-rollback.sh against a scratch tree:
+      # the slot's versions read from the server jar's name and `postgres
+      # --version`, current, restored, refused and failed, the staged-restore
+      # hold, a database major mismatch, the set-aside copy, a failure at each
+      # restore step with its rollback, the record's rule, the reasons and
+      # their way out, and the producer's own PAX copy restored, under dash,
+      # bash, busybox ash and busybox's own applets, tar included.
+      - name: Identity version gate tests
+        env:
+          REQUIRE_BUSYBOX: "1"
+        run: sh test/identity-rollback-test.sh
       # A store's roll-forward, its root step (geekdojo/geekdojo-brain#1132):
       # every decision of rasputin-store-migrate.sh against a scratch tree:
       # nothing, the move-aside and a failure at each of its steps, the
@@ -908,10 +920,15 @@ jobs:
       # 2.9's admin recovery (geekdojo/geekdojo-brain#1131): the launcher runs
       # kc.sh bootstrap-admin as 991 in keycloak.service's sandbox, read while
       # it runs, with the secret on no argv and in no file, leaves no root
-      # file, and Keycloak starts after a success and after a failure. Same job: it
+      # file, and Keycloak starts after a success and after a failure; and
+      # Identity 5.6's version gate (geekdojo/geekdojo-brain#1009, TS-30,
+      # scenarios 43 to 46): the previous Keycloak, 26.7.5, migrated forward to
+      # the pin, then started again on the migrated data: refused with no
+      # copy, its sign-in page answering 500 when the gate is bypassed, and
+      # the pre-update copy put back so it answers 200. Same job: it
       # builds the same image. Before the store unit's step, so it
       # runs and reports whatever that step does.
-      - name: Identity units against real systemd and the pinned Keycloak (conditions, start wait, sandbox, hold, exit records)
+      - name: Identity units against real systemd and the pinned Keycloak (conditions, start wait, sandbox, hold, exit records, version gate TS-30)
         run: sh test/identity-unit-functional.sh
       # The store's unit (geekdojo/geekdojo-brain#755) under real systemd 258.7
       # as PID 1 with the real pinned bao, downloaded and checked against

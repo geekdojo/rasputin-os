@@ -2,8 +2,9 @@
 #
 # swap.sh — the same-mount swap the secrets store's start steps share:
 # rasputin-store-restore.sh (geekdojo/geekdojo-brain#766),
-# rasputin-store-rollback.sh (#801) and rasputin-store-migrate.sh (#1132).
-# Sourced, never run. Taken out of rasputin-store-restore.sh unchanged, so
+# rasputin-store-rollback.sh (#801) and rasputin-store-migrate.sh (#1132);
+# and the identity service's version gate, rasputin-identity-rollback.sh
+# (#1009), on its own data directory. Sourced, never run. Taken out of rasputin-store-restore.sh unchanged, so
 # every step moves data the same way.
 #
 # WHY RENAMES INSIDE ONE DIRECTORY. In openbao.service's mount namespace the

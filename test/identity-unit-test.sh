@@ -43,6 +43,8 @@ STAGE=/usr/lib/rasputin/identity/identity-stage-import.sh
 # The deny-list staging hook (geekdojo/geekdojo-brain#1145).
 DENY=/usr/lib/rasputin/identity/identity-stage-denylist.sh
 ARMED=/usr/lib/rasputin/identity/armed.sh
+# Identity 5.6's version gate (geekdojo/geekdojo-brain#1009).
+VGATE=/usr/lib/rasputin/identity/rasputin-identity-rollback.sh
 MK="$ROOT/package/rasputin-identity-db/rasputin-identity-db.mk"
 DEFCONFIGS="$ROOT/configs/rasputin_rpi_defconfig $ROOT/configs/rasputin_n100_defconfig"
 
@@ -167,12 +169,14 @@ $V/tls/identity-db-server/leaf.key
 	exactly Service NotifyAccess main
 	exactly Service User postgres
 	exactly Service Group postgres
-	# TC-975-14: the gate as root, the init step in the sandbox, the gate's
-	# post as root; none with `-`, so a refusal fails the start.
-	lines Service ExecStartPre "+$GATE pre
+	# TC-1009-15: the version gate first, as root. TC-975-14: the gate as
+	# root, the init step in the sandbox, the gate's post as root; none with
+	# `-`, so a refusal fails the start.
+	lines Service ExecStartPre "+$VGATE
++$GATE pre
 $INIT
 +$GATE post"
-	for s in "$GATE" "$INIT"; do
+	for s in "$VGATE" "$GATE" "$INIT"; do
 		check "TC-975-14 $s ships executable in the overlay" "$(yes_if test -x "$OVERLAY$s")"
 	done
 	check "TC-975-14 $ARMED ships 0644 (sourced, never run)" "$(yes_if [ "$(perms "$OVERLAY$ARMED")" = -rw-r--r-- ])" \
@@ -388,6 +392,20 @@ refuses verify_db "$DB_UNIT" "TC-975-14 the gate's post without +" "replace:Exec
 	"ExecStartPre=$GATE post" "ExecStartPre lines"
 refuses verify_db "$DB_UNIT" "TC-975-14 the init step with +" "replace:ExecStartPre=$INIT" \
 	"ExecStartPre=+$INIT" "ExecStartPre lines"
+# TC-1009-15: the version gate with `-`, without `+`, after the init gate's
+# pre, or missing, each named.
+refuses verify_db "$DB_UNIT" "TC-1009-15 the version gate with a -+ prefix" "replace:ExecStartPre=+$VGATE" \
+	"ExecStartPre=-+$VGATE" "ExecStartPre lines"
+refuses verify_db "$DB_UNIT" "TC-1009-15 the version gate without +" "replace:ExecStartPre=+$VGATE" \
+	"ExecStartPre=$VGATE" "ExecStartPre lines"
+refuses verify_db "$DB_UNIT" "TC-1009-15 the version gate missing" "replace:ExecStartPre=+$VGATE" '' "ExecStartPre lines"
+mkdir -p "$SCRATCH/v"
+awk -v a="ExecStartPre=+$VGATE" -v b="ExecStartPre=+$GATE pre" \
+	'$0 == a { print b; next } $0 == b { print a; next } { print }' "$DB_UNIT" >"$SCRATCH/v/keycloak-db.service"
+out=$(verify_db "$SCRATCH/v/keycloak-db.service"); rc=$?
+check "TC-1009-15 the version gate after the init gate's pre: refused, naming 'ExecStartPre lines'" \
+	"$({ [ "$rc" -ne 0 ] && ! cmp -s "$DB_UNIT" "$SCRATCH/v/keycloak-db.service" \
+		&& printf '%s\n' "$out" | grep -A1 FAIL | grep -qF 'ExecStartPre lines'; } && echo 0 || echo 1)" "$out"
 # A real swap of pre and post: both lines present, in the wrong order.
 mkdir -p "$SCRATCH/s"
 awk -v a="ExecStartPre=+$GATE pre" -v b="ExecStartPre=+$GATE post" \

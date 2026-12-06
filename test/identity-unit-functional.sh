@@ -96,6 +96,23 @@
 #       concurrent user searches after recovery hit a dead connection (the
 #       control, TC-1156-05); with the shipped file, 24 of 24 answer 200
 #       (TC-1156-06)
+#   Identity 5.6's version gate (geekdojo/geekdojo-brain#1009, CI TS-30),
+#   last because they swap /usr/lib/keycloak for the previous release,
+#   26.7.5, checked against test/fixtures/keycloak-previous.hash:
+#   43  26.7.5 on emptied data: the gate records current with the marker
+#       26.7.5, read from the real server jar (K-VERSION); the pre-update copy
+#       is taken; the pin then starts on that data: current, the marker the
+#       pin's, and migration_model's latest version the pin's (TC-1009-19)
+#   44  26.7.5 again with no copy: refused, neither unit active once the
+#       database's start limit holds it, the data and the marker unchanged
+#       (TC-1009-20)
+#   45  the K-DOWNGRADE control: the marker forced to 26.7.5, so the gate
+#       lets 26.7.5 start on the migrated data: the record's current replaces
+#       the refusal, and its sign-in page answers 500 (TC-1009-21)
+#   46  the marker back at the pin's and the copy in place: restored under
+#       the shipped unit, the set-aside copy 0600 0:0, the marker 26.7.5,
+#       migration_model's latest 26.7.5, and the sign-in page 200
+#       (TC-1009-22)
 #
 # TEST HARNESS, not from the image, and labelled where it is done:
 #   * the keycloak (991) and postgres (992) users, which mkusers creates on the
@@ -128,7 +145,15 @@
 #     so all 8 pooled connections exist before the kill, and its
 #     quarkus.properties line background-validation-interval=0, so Agroal's
 #     2-minute sweep cannot heal the pool inside the window; the kill of one
-#     backend, standing in for a backend crash.
+#     backend, standing in for a backend crash;
+#   * scenarios 43 to 46: the previous release's dist, built with the api's
+#     build conf less any features-disabled key it rejects (as 958 built it),
+#     installed in place of the pin's by renaming the two directories; the
+#     pre-update copy made by test/lib/identity-copy.sh, standing in for the
+#     api's copy_identity; rasputin-console's redirect URI written into the
+#     database, so the sign-in page has a client to render for; the marker
+#     forced to 26.7.5 for scenario 45 and set back for 46; and removing
+#     /run/rasputin-identity-rollback/ for a new boot.
 #
 # NOT COVERED: sign-in flows under
 # the sandbox (the bench's TC-973-30 and TC-973-31, IDT-05), Buildroot's own
@@ -176,6 +201,9 @@ for f in "$SYSD/$KC" "$SYSD/$DB" "$OVERLAY/$HOOK_REL" "$OVERLAY/etc/rasputin/ide
 	"$OVERLAY/$ID_REL/armed.sh" "$OVERLAY/$ID_REL/identity-db-init-gate.sh" "$OVERLAY/$ID_REL/identity-db-init.sh" \
 	"$OVERLAY/$ID_REL/identity-stage-import.sh" "$OVERLAY/$ID_REL/rasputin-keycloak-recover-admin.sh" \
 	"$OVERLAY/$ID_REL/kcdata-stage.sh" "$OVERLAY/$ID_REL/identity-stage-denylist.sh" \
+	"$OVERLAY/$ID_REL/rasputin-identity-rollback.sh" "$OVERLAY/usr/lib/rasputin/store-swap/swap.sh" \
+	"$OVERLAY/usr/lib/rasputin/version-gate/version.sh" "$ROOT/test/lib/identity-copy.sh" \
+	"$ROOT/test/fixtures/keycloak-previous.hash" \
 	"$OVERLAY/usr/lib/tmpfiles.d/rasputin.conf" "$OVERLAY/usr/lib/rasputin/atrest/inventory" \
 	"$OVERLAY/usr/lib/rasputin/atrest/rasputin-atrest-audit.sh" "$OVERLAY/usr/lib/keycloak/conf/quarkus.properties" \
 	"$KCPKG/keycloak.mk" "$KCPKG/keycloak.hash" \
@@ -251,6 +279,17 @@ tar -xzf "$SCRATCH/$KC_SOURCE" -C "$SCRATCH/kc" --strip-components=1 \
 tar -xzf "$SCRATCH/$JRE_SOURCE" -C "$SCRATCH/jre" --strip-components=1 \
 	|| { echo "FAILED: $JRE_SOURCE could not be extracted."; exit 1; }
 rm -f "$SCRATCH/$KC_SOURCE" "$SCRATCH/$JRE_SOURCE"
+# The previous release for scenarios 43 to 46: its dist name and sha256 from
+# keycloak-previous.hash, from the pin's own site with the version changed.
+KC_PREV_SOURCE=$(awk '$1 == "sha256" && $3 ~ /^keycloak-quarkus-dist-.*\.tar\.gz$/ { print $3; exit }' "$ROOT/test/fixtures/keycloak-previous.hash")
+KC_PREV_VERSION=${KC_PREV_SOURCE#keycloak-quarkus-dist-}
+KC_PREV_VERSION=${KC_PREV_VERSION%.tar.gz}
+[ -n "$KC_PREV_SOURCE" ] || { echo "FAILED: keycloak-previous.hash names no keycloak-quarkus-dist tarball."; exit 1; }
+fetch "$(printf '%s' "$KC_SITE" | sed "s|/$KC_VERSION\$|/$KC_PREV_VERSION|")" "$KC_PREV_SOURCE" "$ROOT/test/fixtures/keycloak-previous.hash" || exit 1
+mkdir -p "$SCRATCH/kc-prev"
+tar -xzf "$SCRATCH/$KC_PREV_SOURCE" -C "$SCRATCH/kc-prev" --strip-components=1 \
+	|| { echo "FAILED: $KC_PREV_SOURCE could not be extracted."; exit 1; }
+rm -f "$SCRATCH/$KC_PREV_SOURCE"
 api_dir_fetch "$ROOT" "$BR_ARCH" "$SCRATCH/api" identity "the identity build options" || exit 1
 for f in keycloak-build.conf realm-baseline.json; do
 	[ -f "$API_DIR/$f" ] || { echo "FAILED: api $API_VERSION's identity/ has no $f."; exit 1; }
@@ -282,7 +321,7 @@ EOF
 f43_systemd_image "$BASE" || exit 1
 docker build -q -t "$IMAGE" - >/dev/null <<DOCKERFILE || { echo "FAILED: the harness image could not be built."; exit 1; }
 FROM $BASE
-RUN dnf -y install --setopt=install_weak_deps=False postgresql-server curl openssl nmap-ncat iproute procps-ng \
+RUN dnf -y install --setopt=install_weak_deps=False postgresql-server curl openssl nmap-ncat iproute procps-ng tar \
  && dnf clean all \
  && ! getent passwd 991 && ! getent passwd 992 && ! getent group 991 && ! getent group 992 \
  && groupmod -g 992 postgres && usermod -u 992 -g 992 postgres \
@@ -292,6 +331,8 @@ DOCKERFILE
 ctr_boot "the identity units" "$IMAGE" -v "$OVERLAY:/overlay:ro" || exit 1
 echo "in the container: $(inside 'systemctl --version | head -1')"
 if ! { docker cp "$SCRATCH/kc" "$CID:/usr/lib/keycloak" >/dev/null && docker cp "$SCRATCH/jre" "$CID:/usr/lib/temurin-jre" >/dev/null \
+	&& docker cp "$SCRATCH/kc-prev" "$CID:/usr/lib/keycloak-prev" >/dev/null \
+	&& docker cp "$ROOT/test/lib/identity-copy.sh" "$CID:/identity-copy.sh" >/dev/null \
 	&& docker cp "$P" "$CID:/pki" >/dev/null && docker cp "$SCRATCH/conf" "$CID:/harness" >/dev/null \
 	&& docker cp "$API_DIR/keycloak-build.conf" "$CID:/harness/keycloak-build.conf" >/dev/null \
 	&& docker cp "$API_DIR/realm-baseline.json" "$CID:/harness/realm-baseline.json" >/dev/null; }; then
@@ -302,10 +343,13 @@ inside "
 set -e
 # TEST HARNESS: a booted image gets a shared root from systemd's mount-setup.
 mount --make-rshared /
-chown -R 0:0 /usr/lib/keycloak /usr/lib/temurin-jre /pki /harness
-# keycloak.mk's install: the data link and the theme link.
-ln -sfn $V/keycloak/data /usr/lib/keycloak/data
-ln -sfn /usr/share/rasputin/identity/theme /usr/lib/keycloak/themes/rasputin
+chown -R 0:0 /usr/lib/keycloak /usr/lib/keycloak-prev /usr/lib/temurin-jre /pki /harness /identity-copy.sh
+mv /identity-copy.sh /harness/identity-copy.sh
+# keycloak.mk's install: the data link and the theme link, in both dists.
+for k in /usr/lib/keycloak /usr/lib/keycloak-prev; do
+	ln -sfn $V/keycloak/data \$k/data
+	ln -sfn /usr/share/rasputin/identity/theme \$k/themes/rasputin
+done
 # The image's tmpfiles.d creates the persistent tree, as on a node. Lines this
 # container cannot satisfy (the console master copy, the baked root CA) are
 # not this test's.
@@ -324,6 +368,10 @@ install -m 0644 /overlay/$ID_REL/kcdata-stage.sh /$ID_REL/kcdata-stage.sh
 for s in identity-db-init-gate.sh identity-db-init.sh identity-stage-import.sh identity-stage-denylist.sh rasputin-keycloak-recover-admin.sh; do
 	install -m 0755 /overlay/$ID_REL/\$s /$ID_REL/\$s
 done
+# Identity 5.6's version gate and the two libraries it sources, verbatim.
+install -m 0755 /overlay/$ID_REL/rasputin-identity-rollback.sh /$ID_REL/rasputin-identity-rollback.sh
+install -D -m 0644 /overlay/usr/lib/rasputin/store-swap/swap.sh /usr/lib/rasputin/store-swap/swap.sh
+install -D -m 0644 /overlay/usr/lib/rasputin/version-gate/version.sh /usr/lib/rasputin/version-gate/version.sh
 # The realm baseline where the api package installs it.
 install -D -m 0644 /harness/realm-baseline.json /usr/share/rasputin/identity/realm-baseline.json
 install -D -m 0755 /overlay/usr/lib/rasputin/atrest/rasputin-atrest-audit.sh /usr/lib/rasputin/atrest/audit.sh
@@ -340,7 +388,7 @@ rm -f /usr/lib/temurin-jre/lib/security/jssecacerts
 mkdir -p /etc/systemd/system/$KC.d
 printf '[Service]\nEnvironment=RASPUTIN_KCHOOK_KMSG=/run/kchook-console\nEnvironment=RASPUTIN_KCSTAGE_KMSG=/run/kcstage-console\nEnvironment=RASPUTIN_KCDENY_KMSG=/run/kcdeny-console\n' >/etc/systemd/system/$KC.d/harness-console.conf
 mkdir -p /etc/systemd/system/$DB.d
-printf '[Service]\nEnvironment=RASPUTIN_IDDBGATE_KMSG=/run/iddbgate-console\n' >/etc/systemd/system/$DB.d/harness-console.conf
+printf '[Service]\nEnvironment=RASPUTIN_IDDBGATE_KMSG=/run/iddbgate-console\nEnvironment=RASPUTIN_IDROLLBACK_KMSG=/run/idrollback-console\n' >/etc/systemd/system/$DB.d/harness-console.conf
 systemctl daemon-reload
 " || { echo "FAILED: could not install the units, the hook and the harness into the container."; exit 1; }
 
@@ -626,11 +674,14 @@ inside "grep -E '^[^#]*[[:space:]]/var/lib/rasputin/(identity|keycloak|tls/ident
 	/overlay/usr/lib/rasputin/atrest/inventory >/tmp/identity-inventory" >/dev/null
 inside 'sed "s/^/    /" /tmp/identity-inventory'
 # Present on the live tree: the eleven directories, the three leaf keys and
-# the db-client pk8 the harness wrote; the count is gone after UP, so the
-# sweep of identity/ visits nothing. 15.
+# the db-client pk8 the harness wrote, and the version gate's marker
+# (geekdojo/geekdojo-brain#1009, TC-1009-16), which the sweep of identity/
+# visits once more; the count is gone after UP. 17.
 out=$(inside "sh /usr/lib/rasputin/atrest/audit.sh -i /tmp/identity-inventory -q; echo rc=\$?")
-check "TC-973-26 the real audit over the identity rows says PASS checked=15 and exits 0" \
-	"$({ contains 'rasputin-atrest: PASS checked=15' "$out" && contains 'rc=0' "$out"; } && echo 0 || echo 1)" "$out"
+check "TC-973-26 TC-1009-16 the real audit over the identity rows says PASS checked=17 and exits 0" \
+	"$({ contains 'rasputin-atrest: PASS checked=17' "$out" && contains 'rc=0' "$out"; } && echo 0 || echo 1)" "$out"
+mstat=$(inside "stat -c '%a %u:%g' $V/identity/keycloak-version")
+check "TC-1009-16 the live marker the gate wrote is 600 0:0 (got '$mstat')" "$(yes_if [ "$mstat" = "600 0:0" ])"
 
 echo
 echo "21. a TERM stop of the active service (TC-973-21)"
@@ -1283,6 +1334,185 @@ uncaught=$(inside "journalctl --after-cursor='$C42' -u $KC -o cat --no-pager | g
 check "TC-1156-06 Keycloak's journal after the kill has no 'Uncaught server error' line" "$(yes_if [ -z "$uncaught" ])" "$uncaught"
 reset
 inside "rm -f $AUTH42 /tmp/tc42-*.code /etc/systemd/system/$KC.d/harness-pool.conf && install -m 0644 /overlay/$QKREL /$QKREL && systemctl daemon-reload"
+
+# --- Identity 5.6: the version gate (geekdojo/geekdojo-brain#1009, CI TS-30) --
+VREC_DIR=/run/rasputin-identity-rollback
+VREC=$VREC_DIR/outcome
+VMARK=$V/identity/keycloak-version
+VCOPY=$V/identity-preupdate.tar
+VASIDE=$V/identity-rolled-back.tar
+LATEST_SQL="SELECT version FROM migration_model ORDER BY update_time DESC, version DESC LIMIT 1"
+vrec() { inside "sed -n 's/^outcome=//p' $VREC 2>/dev/null"; }
+vmark() { inside "cat $VMARK 2>/dev/null"; }
+# data_sum — one hash over every path, type and file byte under the data
+# directory, read as root.
+data_sum() { inside "cd $IDB/data && find . -print | sort | while IFS= read -r f; do if [ -f \"\$f\" ] && [ ! -L \"\$f\" ]; then printf '%s %s\n' \"\$f\" \"\$(sha256sum <\"\$f\" | cut -d' ' -f1)\"; else printf '%s\n' \"\$f\"; fi; done | sha256sum | cut -d' ' -f1"; }
+# use_kc prev|pin — which dist is /usr/lib/keycloak (TEST HARNESS: the two
+# directories renamed, as a slot switch changes the whole /usr).
+use_kc() {
+	case "$1" in
+		prev) inside "[ -d /usr/lib/keycloak-prev ] && mv /usr/lib/keycloak /usr/lib/keycloak-pin && mv /usr/lib/keycloak-prev /usr/lib/keycloak" ;;
+		pin) inside "[ -d /usr/lib/keycloak-pin ] && mv /usr/lib/keycloak /usr/lib/keycloak-prev && mv /usr/lib/keycloak-pin /usr/lib/keycloak" ;;
+	esac || { echo "FAILED: /usr/lib/keycloak could not be switched to the $1 dist."; exit 1; }
+}
+# SIGNIN_URL — rasputin-console's sign-in page, which renders the login form
+# from the realm's data. Its redirect URI is the harness's, written into the
+# database in scenario 43.
+SIGNIN_URL='https://127.0.0.1:8543/realms/rasputin/protocol/openid-connect/auth?client_id=rasputin-console&redirect_uri=https%3A%2F%2F127.0.0.1%3A8543%2Ftc1009-callback&response_type=code&scope=openid&state=tc1009&code_challenge=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU&code_challenge_method=S256'
+signin_code() { inside "curl -sS $TLSARGS -o /dev/null -w '%{http_code}' '$SIGNIN_URL'"; }
+# signin_answers CODE — wait until the sign-in page answers anything but
+# 503 (the listener answers 503 until the realm import has run), and print
+# what it answered.
+signin_answers() {
+	wait_for "the sign-in page answers anything but 000 and 503" \
+		"c=\$(curl -sS $TLSARGS -o /dev/null -w '%{http_code}' '$SIGNIN_URL' 2>/dev/null); [ \"\$c\" != 000 ] && [ \"\$c\" != 503 ]" >/dev/null
+	signin_code
+}
+# start_pair — a start of the pair: reset-failed and start, then wait until
+# neither unit has a job queued.
+start_pair() {
+	inside "systemctl reset-failed $KC $DB; systemctl start --no-block $KC" >/dev/null 2>&1
+	wait_for "$DB and $KC have no job queued" "[ -z \"\$(systemctl show -P Job $DB)\" ] && [ -z \"\$(systemctl show -P Job $KC)\" ]"
+}
+
+# TEST HARNESS: the previous dist built with the api's build conf, as
+# keycloak.mk builds the pin, less each features-disabled key that release
+# rejects, one at a time, as 958 built it.
+inside "cp /harness/keycloak-build.conf /harness/keycloak-build-prev.conf"
+_dropped=""
+_i=0
+while [ "$_i" -lt 25 ]; do
+	inside "JAVA_HOME=/usr/lib/temurin-jre /usr/lib/keycloak-prev/bin/kc.sh --config-file=/harness/keycloak-build-prev.conf build >/tmp/kc-prev-build.log 2>&1" && break
+	_bad=$(inside "grep -o -E 'Invalid values in list for key: features-disabled, values: [a-z0-9:-]+|[Uu]nknown feature[^a-z]*[a-z0-9:-]+' /tmp/kc-prev-build.log | grep -o -E '[a-z0-9:-]+\$' | head -1")
+	[ -n "$_bad" ] || { inside 'tail -20 /tmp/kc-prev-build.log'; echo "FAILED: kc.sh build of Keycloak $KC_PREV_VERSION failed for a reason other than a features-disabled key."; exit 1; }
+	_dropped="$_dropped $_bad"
+	inside "sed -i -E 's/(=|,)$_bad(,|\$)/\\1\\2/; s/,,/,/; s/=,/=/; s/,\$//' /harness/keycloak-build-prev.conf"
+	_i=$((_i + 1))
+done
+[ "$_i" -lt 25 ] || { echo "FAILED: kc.sh build of Keycloak $KC_PREV_VERSION still failed after 25 dropped keys."; exit 1; }
+echo "kc.sh build of Keycloak $KC_PREV_VERSION with api $API_VERSION's keycloak-build.conf; features-disabled keys it rejects, dropped:${_dropped:- none}"
+inside "install -m 0644 /overlay/$QKREL /usr/lib/keycloak-prev/conf/quarkus.properties" \
+	|| { echo "FAILED: could not install quarkus.properties into the previous dist."; exit 1; }
+
+echo
+echo "43. the previous release on emptied data, then the pin migrates it forward (TC-1009-19, CI TS-30, K-VERSION)"
+reset
+use_kc prev
+inside "rm -rf $VREC_DIR $IDREC_DIR $V/keycloak/data/import $VCOPY $VASIDE; find $IDB/data -mindepth 1 -delete; rm -f $V/identity/armed; systemd-tmpfiles --create /usr/lib/tmpfiles.d/rasputin.conf >/dev/null 2>&1; true"
+c=$(cursor)
+start_kc
+import_done "$c" >/dev/null
+check "TC-1009-19 $KC_PREV_VERSION on emptied data: $KC is active" "$(yes_if [ "$(show $KC ActiveState)" = active ])" \
+	"$(inside "journalctl --after-cursor='$c' -u $KC -u $DB --no-pager -o cat | tail -30")"
+rec=$(inside "cat $VREC")
+check "TC-1009-19 the gate's record is outcome=current with this boot's id" \
+	"$(yes_if [ "$(printf '%s\n' "$rec" | sed -n '1p;2p')" = "outcome=current
+boot_id=$boot" ])" "$rec"
+check "TC-1009-19 K-VERSION: the marker is $KC_PREV_VERSION, read from the real server jar's name (got '$(vmark)')" \
+	"$(yes_if [ "$(vmark)" = "$KC_PREV_VERSION" ])"
+modes=$(inside "stat -c '%a %u:%g' $VMARK $VREC | tr '\n' ' '")
+check "TC-1009-19 the marker and the record are 0600 0:0 (got '$modes')" "$(yes_if [ "$modes" = "600 0:0 600 0:0 " ])"
+n=$(inside "journalctl --after-cursor='$c' -u $DB -p 6..6 -o cat --no-pager | grep -c '^rasputin-identity-rollback: outcome=current reason=\"'")
+check "TC-1009-19 the journal holds a <6> rasputin-identity-rollback outcome=current line (got $n)" "$(yes_if [ "$n" -ge 1 ])"
+l=$(psql_kc "$LATEST_SQL")
+check "TC-1009-19 migration_model's latest version is $KC_PREV_VERSION (got '$l')" "$(yes_if [ "$l" = "$KC_PREV_VERSION" ])"
+# TEST HARNESS: the sign-in page's client gets a redirect URI, written while
+# Keycloak is stopped so no cache holds the old client.
+inside "systemctl stop $KC" >/dev/null 2>&1
+out=$(psql_kc "INSERT INTO redirect_uris (client_id, value) SELECT c.id, 'https://127.0.0.1:8543/tc1009-callback' FROM client c JOIN realm r ON r.id = c.realm_id WHERE r.name = 'rasputin' AND c.client_id = 'rasputin-console'")
+check "TC-1009-19 harness: rasputin-console's redirect URI is written (got '$out')" "$(yes_if [ "$out" = "INSERT 0 1" ])"
+start_kc
+code=$(signin_answers)
+check "TC-1009-19 harness control: $KC_PREV_VERSION's sign-in page answers 200 on its own data (got $code)" "$(yes_if [ "$code" = 200 ])"
+# The pre-update copy, cold: both units stopped (TEST HARNESS for the api's
+# copy_identity, which stops them the same way).
+inside "systemctl stop $KC $DB" >/dev/null 2>&1
+inside ". /harness/identity-copy.sh && identity_copy_make $IDB/data $KC_PREV_VERSION /harness/identity-preupdate.tar" \
+	|| { echo "FAILED: the pre-update copy could not be made."; exit 1; }
+out=$(inside "tar -xOf /harness/identity-preupdate.tar identity/keycloak-version; echo; tar -xOf /harness/identity-preupdate.tar identity/data/PG_VERSION")
+check "TC-1009-19 the copy holds identity/keycloak-version $KC_PREV_VERSION and identity/data/PG_VERSION 18" \
+	"$(yes_if [ "$out" = "$KC_PREV_VERSION
+18" ])" "$out"
+use_kc pin
+c=$(cursor)
+start_kc
+import_done "$c" >/dev/null
+check "TC-1009-19 the pin $KC_VERSION is active on the data" "$(yes_if [ "$(show $KC ActiveState)" = active ])" \
+	"$(inside "journalctl --after-cursor='$c' -u $KC -u $DB --no-pager -o cat | tail -30")"
+check "TC-1009-19 the record still reads current (got '$(vrec)')" "$(yes_if [ "$(vrec)" = current ])"
+n=$(inside "journalctl --after-cursor='$c' -u $DB -o cat --no-pager | grep -c '^rasputin-identity-rollback: outcome=current reason=\"The sign-in data was last used by version $KC_PREV_VERSION, older than'")
+check "TC-1009-19 the gate's line says the data was older and starts on it (got $n)" "$(yes_if [ "$n" -ge 1 ])"
+check "TC-1009-19 the marker is now $KC_VERSION (got '$(vmark)')" "$(yes_if [ "$(vmark)" = "$KC_VERSION" ])"
+l=$(psql_kc "$LATEST_SQL")
+check "TC-1009-19 migration_model's latest version is $KC_VERSION (got '$l')" "$(yes_if [ "$l" = "$KC_VERSION" ])"
+
+echo
+echo "44. the previous release again, with no copy: refused, held stopped (TC-1009-20, CI TS-30)"
+inside "systemctl stop $KC $DB" >/dev/null 2>&1
+use_kc prev
+inside "rm -rf $VREC_DIR"
+before="$(data_sum) $(inside "sha256sum <$VMARK")"
+c=$(cursor)
+start_pair
+wait_for "$DB is failed with no job left" "[ \"\$(systemctl show -P ActiveState $DB)\" = failed ] && [ -z \"\$(systemctl show -P Job $DB)\" ]"
+rec=$(inside "cat $VREC")
+check "TC-1009-20 the record is outcome=refused with this boot's id" \
+	"$(yes_if [ "$(printf '%s\n' "$rec" | sed -n '1p;2p')" = "outcome=refused
+boot_id=$boot" ])" "$rec"
+check "TC-1009-20 the reason names both versions, the missing copy and the reflash way out" \
+	"$(yes_if contains "newer sign-in version ($KC_VERSION) than this release's ($KC_PREV_VERSION), and there is no usable copy from before that update (the copy does not exist)" "$rec")" "$rec"
+st="$(show $DB ActiveState) $(show $KC ActiveState)"
+check "TC-1009-20 neither unit is active once the start limit holds the database (got '$st')" \
+	"$({ [ "$(show $DB ActiveState)" != active ] && [ "$(show $KC ActiveState)" != active ]; } && echo 0 || echo 1)" "$st"
+check "TC-1009-20 postgres never started under the unit" \
+	"$(yes_if inside "! journalctl --after-cursor='$c' -u $DB -o cat --no-pager | grep -q 'starting PostgreSQL'")"
+after="$(data_sum) $(inside "sha256sum <$VMARK")"
+check "TC-1009-20 the data tree and the marker are byte-unchanged" "$(yes_if [ "$before" = "$after" ])" "before $before after $after"
+check "TC-1009-20 no set-aside copy was written" "$(yes_if inside "[ ! -e $VASIDE ]")"
+
+echo
+echo "45. the K-DOWNGRADE control: the gate bypassed, the previous release on migrated data (TC-1009-21)"
+# TEST HARNESS: the marker forced to the previous release's version, so the
+# gate lets it start on data the pin migrated.
+inside "printf '%s\n' $KC_PREV_VERSION >$VMARK"
+c=$(cursor)
+start_pair
+active_kc
+rec=$(inside "cat $VREC")
+check "TC-1009-21 the record is outcome=current, replacing the refusal (F-1009-04)" \
+	"$(yes_if [ "$(printf '%s\n' "$rec" | sed -n '1p;2p')" = "outcome=current
+boot_id=$boot" ])" "$rec"
+check "TC-1009-21 $KC_PREV_VERSION is active on the migrated data" "$(yes_if [ "$(show $KC ActiveState)" = active ])"
+code=$(signin_answers)
+check "TC-1009-21 K-DOWNGRADE: $KC_PREV_VERSION's sign-in page answers 500 on the migrated data (got $code)" "$(yes_if [ "$code" = 500 ])" \
+	"$(inside "journalctl --after-cursor='$c' -u $KC -o cat --no-pager | grep -E ' ERROR |Possibly incorrect state' | head -5")"
+
+echo
+echo "46. the marker back and the copy in place: restored (TC-1009-22, CI TS-30)"
+inside "systemctl stop $KC $DB" >/dev/null 2>&1
+# TEST HARNESS: the marker as the pin left it, and the copy where #1008 puts it.
+inside "printf '%s\n' $KC_VERSION >$VMARK && install -m 0600 /harness/identity-preupdate.tar $VCOPY"
+c=$(cursor)
+start_kc
+check "TC-1009-22 $KC_PREV_VERSION is active under the shipped unit (MemoryMax=$(show $DB MemoryMax))" "$(yes_if [ "$(show $KC ActiveState)" = active ])" \
+	"$(inside "journalctl --after-cursor='$c' -u $KC -u $DB --no-pager -o cat | tail -30")"
+rec=$(inside "cat $VREC")
+check "TC-1009-22 the record is outcome=restored with this boot's id" \
+	"$(yes_if [ "$(printf '%s\n' "$rec" | sed -n '1p;2p')" = "outcome=restored
+boot_id=$boot" ])" "$rec"
+n=$(inside "journalctl --after-cursor='$c' -u $DB -p 4..4 -o cat --no-pager | grep -c '^rasputin-identity-rollback: outcome=restored reason=\"'")
+check "TC-1009-22 the journal holds a <4> outcome=restored line (got $n)" "$(yes_if [ "$n" = 1 ])"
+aside=$(inside "ls -ln $VASIDE | awk '{ print \$1, \$3 \":\" \$4 }'")
+check "TC-1009-22 the set-aside copy is 0600 0:0 (got '$aside')" "$(yes_if [ "$aside" = "-rw------- 0:0" ])"
+check "TC-1009-22 the marker is $KC_PREV_VERSION (got '$(vmark)')" "$(yes_if [ "$(vmark)" = "$KC_PREV_VERSION" ])"
+check "TC-1009-22 no work directory is left in the data" "$(yes_if inside "[ -z \"\$(find $IDB/data -maxdepth 1 -name '.rasputin-rollback-*')\" ]")"
+own=$(inside "stat -c '%a %u:%g' $IDB/data")
+check "TC-1009-22 the data directory is still 0700 992:992 (got '$own')" "$(yes_if [ "$own" = "700 992:992" ])"
+l=$(psql_kc "$LATEST_SQL")
+check "TC-1009-22 migration_model's latest version is $KC_PREV_VERSION (got '$l')" "$(yes_if [ "$l" = "$KC_PREV_VERSION" ])"
+code=$(signin_answers)
+check "TC-1009-22 the sign-in page answers 200 (got $code)" "$(yes_if [ "$code" = 200 ])"
+reset
 
 echo
 if [ "$fails" -eq 0 ]; then

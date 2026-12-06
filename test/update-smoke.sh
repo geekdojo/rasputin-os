@@ -153,7 +153,9 @@
 #      The identity service (geekdojo/geekdojo-brain#974), amd64 only: realm
 #      rasputin's discovery document answers 200 over mutual TLS
 #      (test/lib/identity-ready.sh), both identity units are active and not
-#      failed, and the database's first-boot record says created. arm64 masks
+#      failed, and the database's first-boot record says created. The identity
+#      version gate (geekdojo/geekdojo-brain#1009) records current with boot
+#      2's id, and its marker is this build's Keycloak pin. arm64 masks
 #      both units on every boot's cmdline: identity never runs emulated.
 #   4. Roll back without committing: arm64 powers off without mark-good, and the
 #      next NORMAL boot falls back to the [all] partition (the one-shot rollback);
@@ -167,7 +169,13 @@
 #      identity base, on amd64 (CF-3): the api and realm waits hold on the
 #      old slot, and the operator boot 1 made signs in again by passkey and
 #      by password and recovery code, each as administrator; the client
-#      answers whichever recovery code the page asks for. The operator's
+#      answers whichever recovery code the page asks for. When the base ships
+#      the identity version gate (#1009), boot 1 wrote the pre-update identity
+#      copy after the api stopped (TEST HARNESS: the direct rauc install
+#      bypasses the api's copy), and boot 3's gate record must be current,
+#      restored or refused as the base's, the build's and the copy's versions
+#      say; restored also leaves the set-aside copy 0600 0:0 and the base's
+#      marker. The operator's
 #      needles are scanned for whenever the client saved any.
 #
 # THE BASE'S STORE STATE. What boot 2's seal-key and store-init decide follows
@@ -215,6 +223,11 @@ KID="$HERE/../scripts/kernel-id.sh"
 . "$HERE/lib/smoke-signin.sh"
 # The operator's glue at each boot, the CF-3 leg's included (#1152).
 . "$HERE/lib/update-cf3.sh"
+# The version helpers the gates share, for the identity version gate's
+# expected outcome (#1009), and the harness's identity copy.
+. "$HERE/../board/rasputin/common/rootfs-overlay/usr/lib/rasputin/version-gate/version.sh"
+# shellcheck disable=SC2034 # read by test/lib/update-cf3.sh (cf3_copy_boot1)
+CF3_COPY_LIB="$HERE/lib/identity-copy.sh"
 
 case "$ARCH" in amd64|arm64) ;; *) echo "::error::unknown arch '$ARCH'"; exit 2 ;; esac
 for f in "$OLD_IMG" "$BUNDLE" "$NEW_IMG"; do
@@ -224,6 +237,10 @@ done
 # reads it; boot 2's store checks compare against it.
 BAO_PIN="$(mk_var "$HERE/../package/openbao/openbao.mk" OPENBAO_VERSION)" \
 	|| { echo "::error::Could not read the OpenBao pin from package/openbao/openbao.mk, so boot 2's store checks have nothing to compare against."; exit 2; }
+# The Keycloak version this build pins, the same way; the identity version
+# gate's marker on boot 2 and its outcome on boot 3 follow from it (#1009).
+KC_PIN="$(mk_var "$HERE/../package/keycloak/keycloak.mk" KEYCLOAK_VERSION)" \
+	|| { echo "::error::Could not read the Keycloak pin from package/keycloak/keycloak.mk, so the identity version gate's checks have nothing to compare against."; exit 2; }
 
 SSH_PORT=12222
 HTTPS_PORT=18443   # the hostfwd to the api's :443
@@ -612,6 +629,10 @@ cf3_boot1
 # openbao.service has nothing to stop. The listing is the seal-key script's own
 # fact: `ls -A`, its exit status checked.
 ssh_guest 'systemctl stop rasputin-api.service; systemctl stop openbao.service 2>/dev/null; true' >/dev/null 2>&1
+# The identity version gate's pre-update copy (#1009), amd64, with the api
+# stopped: written when the base ships the gate, so boot 3's fallback has a
+# copy to put back (test/lib/update-cf3.sh).
+cf3_copy_boot1 || die "$CF3_WHY"
 BASE_STATE="$(ssh_guest 'k=nokey; { [ -e /var/lib/rasputin/openbao-seal/seal-key ] || [ -L /var/lib/rasputin/openbao-seal/seal-key ]; } && k=key
 d=/var/lib/rasputin/openbao
 if [ ! -e "$d" ]; then s=nodata; elif e=$(ls -A -- "$d" 2>/dev/null); then if [ -n "$e" ]; then s=data; else s=nodata; fi; else s=unreadable; fi
@@ -708,6 +729,16 @@ if boot 2; then
 			"$(ssh_guest 'systemctl --failed --no-legend --plain' 2>/dev/null | grep keycloak)"
 		expect "boot 2: the identity database's first-boot record says $IDDB_WANT (base identity config: $ID_BASE)" "$IDDB_WANT" \
 			"$(ssh_guest 'sed -n "s/^outcome=//p" /run/rasputin-identity-db-init/outcome' 2>/dev/null | tr -d '\r')"
+		# The identity version gate (#1009): on the update the data is never
+		# newer than the slot, so current (adopted from a base without the
+		# gate), with this boot's id and the marker at this build's pin.
+		expect "boot 2: the identity version gate's record says current" current \
+			"$(ssh_guest 'sed -n "s/^outcome=//p" /run/rasputin-identity-rollback/outcome' 2>/dev/null | tr -d '\r')"
+		expect "boot 2: the identity version gate's record carries this boot's id" \
+			"$(ssh_guest 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | tr -d '\r')" \
+			"$(ssh_guest 'sed -n "s/^boot_id=//p" /run/rasputin-identity-rollback/outcome' 2>/dev/null | tr -d '\r')"
+		expect "boot 2: the identity version marker is this build's Keycloak $KC_PIN" "$KC_PIN" \
+			"$(ssh_guest 'cat /var/lib/rasputin/identity/keycloak-version' 2>/dev/null | tr -d '\r')"
 	fi
 	# The pre-update operator signs in after the update (#967). Before the
 	# store leg, which restarts the api.
@@ -1077,6 +1108,10 @@ if boot 3; then
 			"$(curl -s -o /dev/null -w '%{http_code}' --connect-to "${CONSOLE_HOST}:443:127.0.0.1:${HTTPS_PORT}" \
 				--cacert "$WORK/operator/mesh-ca.pem" --max-time 5 "https://${CONSOLE_HOST}/api/restore/candidates" || true)"
 	fi
+	# The identity version gate on the old slot after the fallback (#1009):
+	# its record is what the base's, the update's and the copy's versions
+	# say it must be; restored leaves the set-aside copy and the base's marker.
+	cf3_gate_boot3 || die "$CF3_WHY"
 	# The CF-3 operator signs in on the old slot after mark-bad and GRUB's
 	# fallback (#1152). api_https_wait fails the run itself.
 	cf3_signin_again 3

@@ -303,7 +303,7 @@ for SH in $TEST_SHELLS; do
 	done
 	ok "TC-975-10 armed: the record is exact and its reason passes" "$({ record_is refused && reason_ok; } && echo 0 || echo 1)" "$(cat "$REC" 2>&1)"
 	ok "TC-975-10 armed: the reason names a restore from a backup of this cluster as the way out" \
-		"$(yes_if sh -c "sed -n 's/^reason=//p' '$REC' | grep -q 'Restore the sign-in data from a backup of this cluster'")" "$(field reason)"
+		"$(yes_if sh -c "sed -n 's/^reason=//p' '$REC' | grep -q 'Restore this cluster from a backup taken on this release\.\$'")" "$(field reason)"
 	ok "TC-975-10 refused: a <2> line, also on the console" "$(yes_if outcome_line refused 2)" "$OUT"
 
 	# identity unlistable: unknown, refused.

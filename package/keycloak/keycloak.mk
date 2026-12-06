@@ -49,6 +49,11 @@
 #      exactly that list. test/keycloak-functional.sh runs the same scan and
 #      fails on any difference.
 #
+# Release ordering (geekdojo/geekdojo-brain#1009): the first release that
+# carries the identity version gate (rasputin-identity-rollback.sh) keeps
+# KEYCLOAK_VERSION unchanged, because a fallback from a release that bumps it
+# lands on a slot with no gate, so a bump ships only in a later release.
+#
 ################################################################################
 
 KEYCLOAK_VERSION = 26.8.2
