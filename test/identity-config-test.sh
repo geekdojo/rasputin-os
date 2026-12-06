@@ -1,7 +1,8 @@
 #!/bin/sh
 # Static assertions on the identity service's baked configuration
 # (geekdojo/geekdojo-brain#974, Identity 2.6; platform.md §3.5):
-# etc/rasputin/identity/keycloak.conf, postgresql.conf and pg_hba.conf.
+# etc/rasputin/identity/keycloak.conf, postgresql.conf and pg_hba.conf, and
+# usr/lib/keycloak/conf/quarkus.properties (geekdojo/geekdojo-brain#1156).
 #
 # Why. Each way to get one of these wrong is silent until a node runs it, and
 # some never show at all:
@@ -18,12 +19,16 @@
 #     reach the database (geekdojo/geekdojo-brain#1131): keycloak.conf names
 #     them through ${CREDENTIALS_DIRECTORY};
 #   - wal_level, the pg_hba line, the TLS floor and the statement logging are
-#     each one word from a weaker database.
+#     each one word from a weaker database;
+#   - without quarkus.properties' validate-on-borrow, the pool lends
+#     connections PostgreSQL's crash recovery has ended, and sign-ins fail
+#     (geekdojo/geekdojo-brain#1156).
 # So keycloak.conf holds exactly its runtime keys at their values, each once;
 # every other key is refused by name; postgresql.conf holds exactly its keys
-# and values; its hba_file names the baked pg_hba.conf, which is one line.
-# Both conf files are read by package/keycloak/kc-conf.sh, the one parser of
-# the key=value grammar (F-974-09).
+# and values; its hba_file names the baked pg_hba.conf, which is one line;
+# quarkus.properties holds exactly its one key. The three key=value files are
+# read by package/keycloak/kc-conf.sh, the one parser of the grammar
+# (F-974-09).
 #
 # Negative controls run this same script over scratch copies of the tree with
 # IDENTITY_CONFIG_TREE_ONLY=1, which checks that tree and nothing else.
@@ -48,10 +53,11 @@ KC_UNIT="$OVERLAY/etc/systemd/system/keycloak.service"
 DB_UNIT="$OVERLAY/etc/systemd/system/keycloak-db.service"
 KC_LIB="$ROOT/package/keycloak/kc-conf.sh"
 RECOVER="$OVERLAY/usr/lib/rasputin/identity/rasputin-keycloak-recover-admin.sh"
+QK="$OVERLAY/usr/lib/keycloak/conf/quarkus.properties"
 LIB="$ROOT/test/lib"
 
 # --- fail closed, before any case (TC-974-01) --------------------------------------
-for f in "$KC_LIB" "$LIB/checks.sh" "$LIB/unit-directives.sh" "$KC_UNIT" "$DB_UNIT" "$KC_CONF" "$PG_CONF" "$HBA" "$RECOVER"; do
+for f in "$KC_LIB" "$LIB/checks.sh" "$LIB/unit-directives.sh" "$KC_UNIT" "$DB_UNIT" "$KC_CONF" "$PG_CONF" "$HBA" "$RECOVER" "$QK"; do
 	[ -f "$f" ] || { echo "FAILED: the file $f is missing, so the identity configuration cannot be checked."; exit 1; }
 	[ -r "$f" ] || { echo "FAILED: the file $f cannot be read, so the identity configuration cannot be checked."; exit 1; }
 done
@@ -63,12 +69,13 @@ done
 
 PARSE=$(mktemp -d) || { echo "FAILED: a scratch directory could not be created."; exit 1; }
 trap 'rm -rf "$PARSE"' EXIT INT TERM
-for f in "$KC_CONF" "$PG_CONF"; do
+for f in "$KC_CONF" "$PG_CONF" "$QK"; do
 	kc_conf_lines "$f" "$PARSE/bad" >"$PARSE/$(basename "$f")" \
 		|| { echo "FAILED: line $(cat "$PARSE/bad") of $f is not blank, a # comment or key=value, so the identity configuration cannot be checked."; exit 1; }
 done
 KC_LINES=$(cat "$PARSE/keycloak.conf")
 PG_LINES=$(cat "$PARSE/postgresql.conf")
+QK_LINES=$(cat "$PARSE/quarkus.properties")
 
 # keycloak.conf names its credentials through ${CREDENTIALS_DIRECTORY}, which
 # systemd sets in keycloak.service and in the admin recovery's transient unit
@@ -130,6 +137,9 @@ log_min_error_statement=panic
 log_error_verbosity=terse
 log_statement=none"
 WANT_HBA='hostssl keycloak keycloak 127.0.0.1/32 cert'
+# quarkus.properties' one key (geekdojo/geekdojo-brain#1156): the pool
+# validates each connection it lends.
+WANT_QK='quarkus.datasource.jdbc.validate-on-borrow=true'
 
 # key_values LINES KEY — every value KEY has in LINES, one per line.
 key_values() { printf '%s\n' "$1" | awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1) }'; }
@@ -259,6 +269,13 @@ for f in "$PG_CONF" "$HBA"; do
 	check "$(basename "$f") is 0644 in the overlay (got $(mode "$f"))" "$(yes_if [ "$(mode "$f")" = -rw-r--r-- ])"
 done
 
+echo
+echo "4b. quarkus.properties, the pool's validate-on-borrow (TC-1156-01)"
+check "TC-1156-01 quarkus.properties is a regular file in the overlay, not a link" "$({ [ -f "$QK" ] && [ ! -L "$QK" ]; } && echo 0 || echo 1)"
+check "TC-1156-01 quarkus.properties is 0644 in the overlay (got $(mode "$QK"))" "$(yes_if [ "$(mode "$QK")" = -rw-r--r-- ])"
+check "TC-1156-01 quarkus.properties' key lines are exactly '$WANT_QK'" "$(yes_if [ "$QK_LINES" = "$WANT_QK" ])" \
+	"quarkus.properties' key lines: $(printf '%s' "$QK_LINES" | tr '\n' '|')"
+
 if [ "${IDENTITY_CONFIG_TREE_ONLY:-0}" = 1 ]; then
 	if [ "$fails" -ne 0 ]; then echo "identity-config-test: $fails check(s) FAILED"; exit 1; fi
 	echo "identity-config-test: all checks passed"
@@ -275,6 +292,7 @@ REL_KC=$REL_ID/keycloak.conf
 REL_PG=$REL_ID/postgresql.conf
 REL_HBA=$REL_ID/pg_hba.conf
 REL_RECOVER=board/rasputin/common/rootfs-overlay/usr/lib/rasputin/identity/rasputin-keycloak-recover-admin.sh
+REL_QK=board/rasputin/common/rootfs-overlay/usr/lib/keycloak/conf/quarkus.properties
 N=0
 # tree — a fresh scratch root holding this script, its libraries, the parser,
 # the three configs and the two units. Sets T.
@@ -289,6 +307,8 @@ tree() {
 	cp "$KC_UNIT" "$DB_UNIT" "$T/$REL_SYSD/"
 	mkdir -p "$T/${REL_RECOVER%/*}"
 	cp -p "$RECOVER" "$T/$REL_RECOVER"
+	mkdir -p "$T/${REL_QK%/*}"
+	cp -p "$QK" "$T/$REL_QK"
 }
 # edit FILE MODE LINE — "after:L" puts LINE after the line L, "replace:L" in
 # its place (an empty LINE deletes L). The copy must change.
@@ -382,6 +402,19 @@ tree; edit "$T/$REL_PG" after:log_statement=none 'archive_mode=on' \
 	&& { run_tree; refused "TC-974-05 a key outside the list" 'archive_mode'; }
 
 echo
+echo "7b. the checker refuses each wrong quarkus.properties (TC-1156-02)"
+tree; edit "$T/$REL_QK" "replace:$WANT_QK" '' \
+	&& { run_tree; refused "TC-1156-02 (a) the validate-on-borrow line removed" 'quarkus.properties' "$WANT_QK"; }
+tree; edit "$T/$REL_QK" "replace:$WANT_QK" 'quarkus.datasource.jdbc.validate-on-borrow=false' \
+	&& { run_tree; refused "TC-1156-02 (b) validate-on-borrow=false" 'quarkus.properties' 'validate-on-borrow=false'; }
+tree; edit "$T/$REL_QK" "after:$WANT_QK" 'quarkus.datasource.jdbc.min-size=8' \
+	&& { run_tree; refused "TC-1156-02 (c) a second quarkus.* key" 'quarkus.properties' 'min-size=8'; }
+tree; edit "$T/$REL_QK" "after:$WANT_QK" 'not a setting' \
+	&& { run_tree; failed_closed "TC-1156-02 (d) a quarkus.properties line that is not key=value" 'quarkus.properties is not blank, a # comment or key=value'
+		_ln=$(grep -n '^not a setting$' "$T/$REL_QK" | cut -d: -f1)
+		check "TC-1156-02 (d) the refusal names the line number, $_ln" "$(yes_if contains "line $_ln of " "$OUT")" "$OUT"; }
+
+echo
 echo "8. the test fails closed (TC-974-01)"
 tree; rm -f "$T/$REL_KC"; run_tree; failed_closed "TC-974-01 keycloak.conf missing" 'keycloak.conf is missing'
 tree; chmod 000 "$T/$REL_KC"; run_tree; chmod 644 "$T/$REL_KC"
@@ -391,6 +424,9 @@ tree; edit "$T/$REL_KC" after:log=console 'not an option' \
 tree; rm -f "$T/$REL_PG"; run_tree; failed_closed "TC-974-01 postgresql.conf missing" 'postgresql.conf is missing'
 tree; rm -f "$T/$REL_HBA"; run_tree; failed_closed "TC-974-01 pg_hba.conf missing" 'pg_hba.conf is missing'
 tree; rm -f "$T/package/keycloak/kc-conf.sh"; run_tree; failed_closed "TC-974-01 package/keycloak/kc-conf.sh missing" 'kc-conf.sh is missing'
+tree; rm -f "$T/$REL_QK"; run_tree; failed_closed "TC-1156-03 (a) quarkus.properties missing" 'quarkus.properties is missing'
+tree; chmod 000 "$T/$REL_QK"; run_tree; chmod 644 "$T/$REL_QK"
+failed_closed "TC-1156-03 (b) quarkus.properties unreadable (run unprivileged)" 'quarkus.properties cannot be read'
 
 echo
 if [ "$fails" -ne 0 ]; then echo "identity-config-test: $fails check(s) FAILED"; exit 1; fi
