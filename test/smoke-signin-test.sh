@@ -5,7 +5,8 @@
 # (geekdojo/geekdojo-brain#1012, TC-1012-08 to -11, -16 and -19), and the
 # CF-3 leg's path choice, operator make and sign-ins, and the update
 # smoke's operator glue at each boot in test/lib/update-cf3.sh
-# (geekdojo/geekdojo-brain#1152, TC-1152-02 to -04 and -08 to -10).
+# (geekdojo/geekdojo-brain#1152, TC-1152-02 to -04 and -08 to -10, and
+# TC-01's first-run-closed record at boots 2 and 3, F-1152-06).
 #
 # How. smoke_signin runs a stub signin.py (a python3 script that prints the
 # line and exits with the status the case puts in its environment, and writes
@@ -668,30 +669,60 @@ glue cf3_signin_again 3
 check "TC-1152-07 boot 3: the api and realm waits, then the sign-ins, one pass with both roles" \
 	"$(yes_if one_line "$FAILS|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "0|api|$REALM$SIGNED|PASS: boot 3: the CF-3 operator op signed in on the old slot after the fallback by passkey (roles admin) and by password and recovery code (roles admin)")" "$FAILS|$RAN|$OUT"
 
-# F-1152-06: boot 2's TC-01 record (ss_status_record, whose verdict fails the
-# run on any firstRun:true) runs on an old base and on a CF-3 leg whose
-# operator boot 1 made; cf3_boot1's own CF3_MADE decides the CF-3 side.
+# F-1152-06: TC-01's record (ss_status_record, whose verdict fails the run
+# on any firstRun:true) runs on boot 2 of an old base, and on boots 2 and 3
+# of a CF-3 leg whose operator boot 1 made; cf3_boot1's own CF3_MADE decides
+# the CF-3 side.
 # shellcheck disable=SC2034 # read by update-cf3.sh
 BASE_CEREMONY=identity
-wanted() { if status_record_wanted; then echo record; else echo none; fi; }
+wanted() {
+	for _b in 2 3; do
+		if status_record_wanted "$_b"; then printf '%s' "$_b=record "; else printf '%s' "$_b=none "; fi
+	done
+}
 CF3_MODE=signin
 glue cf3_boot1
-check "TC-1152-08 F-1152-06 boot 2: a CF-3 leg whose make passed runs TC-01's first-run-closed record" \
-	"$(yes_if test "$CF3_MADE:$(wanted)" = yes:record)" "$CF3_MADE:$(wanted)"
+check "TC-1152-08 F-1152-06 boots 2 and 3: a CF-3 leg whose make passed runs TC-01's first-run-closed record on both" \
+	"$(yes_if test "$CF3_MADE:$(wanted)" = "yes:2=record 3=record ")" "$CF3_MADE:$(wanted)"
 REALM_RC=1
 glue cf3_boot1
-check "TC-1152-08 F-1152-06 boot 2: a CF-3 leg whose boot 1 failed runs no record (boot 1 has failed the leg)" \
-	"$(yes_if test "$FAILS|$CF3_MADE:$(wanted)" = "1|:none")" "$FAILS|$CF3_MADE:$(wanted)"
+check "TC-1152-08 F-1152-06 boots 2 and 3: a CF-3 leg whose boot 1 failed runs no record (boot 1 has failed the leg)" \
+	"$(yes_if test "$FAILS|$CF3_MADE:$(wanted)" = "1|:2=none 3=none ")" "$FAILS|$CF3_MADE:$(wanted)"
 CF3_MODE=bench ARCH=arm64 CF3_MADE=yes
 glue cf3_boot1
-check "TC-1152-09 F-1152-06 boot 2: the arm64 identity leg runs no record" \
-	"$(yes_if test "$CF3_MADE:$(wanted)" = ":none")" "$CF3_MADE:$(wanted)"
+check "TC-1152-09 F-1152-06 boots 2 and 3: the arm64 identity leg runs no record" \
+	"$(yes_if test "$CF3_MADE:$(wanted)" = ":2=none 3=none ")" "$CF3_MADE:$(wanted)"
 ARCH=amd64
 # shellcheck disable=SC2034 # read by update-cf3.sh
 BASE_CEREMONY=old CF3_MODE=old
 glue cf3_boot1
-check "TC-1152-10 F-1152-06 boot 2: an old base still runs TC-01's record, CF3_MADE unset" \
-	"$(yes_if test "$CF3_MADE:$(wanted)" = ":record")" "$CF3_MADE:$(wanted)"
+check "TC-1152-10 F-1152-06 an old base still runs TC-01's record on boot 2 only, CF3_MADE unset" \
+	"$(yes_if test "$CF3_MADE:$(wanted)" = ":2=record 3=none ")" "$CF3_MADE:$(wanted)"
+
+# F-1152-06: the record itself, started and ended for a boot. The FETCH ends
+# the poller with the stop file after its second read, so nothing waits on a
+# clock; the case waits for the poller before status_record_end, so the
+# record always holds both reads.
+status_fetch() { echo status >>"$CF3_LOG"; fetch_script "$@"; _c=$(cat "$TMP/calls"); [ "$_c" -lt 2 ] || : >"$STATUS_STOP"; }
+rec() { status_record_start "$1"; [ -z "$SR_PID" ] || wait "$SR_PID"; status_record_end "$1"; }
+# shellcheck disable=SC2034 # read by update-cf3.sh
+BUDGET=50 SR_PID="" CF3_MADE=yes
+for b in 2 3; do
+	answers '- ' '200 {"firstRun":false,"ready":true}'
+	glue rec "$b"
+	check "TC-1152-08 F-1152-06 boot $b: a no-answer, then a closed 200: the record's path, then one pass naming boot $b" \
+		"$(yes_if one_line "$FAILS|$SR_PID|$RAN|$OUT" "0||status|status||boot $b: TC-01's record of GET /api/auth/status is $WORK/status-boot$b.log
+PASS: boot $b: TC-01 first run stayed closed from the first answer (reads=2 noanswer=1 closed=1 open=0 unparsed=0 other=0; record $WORK/status-boot$b.log)")" "$FAILS|$SR_PID|$RAN|$OUT"
+done
+answers '- ' '200 {"firstRun":true,"ready":false}'
+glue rec 3
+check "TC-1152-08 F-1152-06 boot 3: a firstRun:true read after the fallback is one fail naming boot 3 and why" \
+	"$(yes_if one_line "$FAILS|$(printf "%s\n" "$OUT" | tail -1)" "1|FAIL: boot 3: TC-01 first run was not shown closed from the first answer: reads=2 noanswer=1 closed=0 open=1 unparsed=0 other=0 why: a read said firstRun:true, so first run was open(record $WORK/status-boot3.log)")" "$FAILS|$OUT"
+CF3_MADE=""
+glue rec 3
+check "TC-1152-10 F-1152-06 boot 3 of an old base (record not wanted): no poller starts, no read, nothing printed" \
+	"$(yes_if test "$FAILS|$SR_PID|$RAN|$OUT" = "0|||")" "$FAILS|$SR_PID|$RAN|$OUT"
+status_fetch() { echo status >>"$CF3_LOG"; fetch_script "$@"; }
 
 # The leg whose create-account saved secrets and whose passkey enrol failed:
 # boot 1 fails it, boots 2 and 3 skip, and the needles are still scanned for.

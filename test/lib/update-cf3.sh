@@ -17,7 +17,7 @@
 #   console_scan                the secrets scan of the run's logs
 #   ssh_guest, qemu_alive       the guest's runner and the QEMU liveness check
 # and sets SIGNIN, WORK, HTTPS_PORT, OPERATOR, CONSOLE_HOST, APP_HOST,
-# OLD_VERSION and ARCH.
+# OLD_VERSION, ARCH and BUDGET.
 #
 #   operator_env
 #       smoke-signin.sh's collaborators for the operator, which the move and
@@ -42,12 +42,22 @@
 #       1 made no operator, prints one line (boot 1 has already failed the
 #       leg); a failed api wait has failed the run itself; every other
 #       failure is one fail.
-#   status_record_wanted
-#       0 when boot 2's TC-01 record of GET /api/auth/status runs: an old
-#       base (BASE_CEREMONY old), or a CF-3 leg whose operator boot 1 made
-#       (CF3_MADE yes), where a firstRun:true on boot 2, however brief, is a
-#       first run open to the network (F-1152-06). 1 otherwise: the arm64
-#       identity leg, and an amd64 one whose boot 1 has already failed.
+#   status_record_wanted BOOT
+#       0 when BOOT's TC-01 record of GET /api/auth/status runs: on boot 2
+#       for an old base (BASE_CEREMONY old), and on boots 2 and 3 for a
+#       CF-3 leg whose operator boot 1 made (CF3_MADE yes), where a
+#       firstRun:true after the update or after the fallback, however brief,
+#       is a first run open to the network (F-1152-06). 1 otherwise: the
+#       arm64 identity leg, an amd64 one whose boot 1 has already failed, and
+#       an old base's boot 3.
+#   status_record_start BOOT
+#       When status_record_wanted BOOT, starts TC-01's poller (ss_status_record over status_fetch, up to
+#       BUDGET reads a second) in the background before BOOT's QEMU, into
+#       $WORK/status-bootBOOT.log (STATUS_LOG; STATUS_STOP is its stop
+#       file); SR_PID is the poller. Prints the record's path.
+#   status_record_end BOOT
+#       Stops the poller SR_PID names, if any, and prints the verdict
+#       (ss_status_verdict) as one pass or one fail naming BOOT.
 #   needles_scan
 #       console_scan, whenever the sign-in client saved a secret (a non-empty
 #       $WORK/operator/needles), even when a later step failed.
@@ -107,7 +117,28 @@ cf3_signin_again() {
 	fi
 }
 
-status_record_wanted() { [ "$BASE_CEREMONY" = old ] || [ "$CF3_MADE" = yes ]; }
+status_record_wanted() { { [ "$1" = 2 ] && [ "$BASE_CEREMONY" = old ]; } || [ "$CF3_MADE" = yes ]; }
+
+status_record_start() {
+	status_record_wanted "$1" || return 0
+	STATUS_LOG="$WORK/status-boot$1.log" STATUS_STOP="$WORK/status-boot$1.stop"
+	rm -f "$STATUS_LOG" "$STATUS_STOP"
+	ss_status_record status_fetch "$STATUS_LOG" "$STATUS_STOP" "$BUDGET" 1 &
+	SR_PID=$!
+	echo "boot $1: TC-01's record of GET /api/auth/status is $STATUS_LOG"
+}
+
+status_record_end() {
+	[ -n "$SR_PID" ] || return 0
+	: >"$STATUS_STOP"
+	wait "$SR_PID" 2>/dev/null
+	SR_PID=""
+	if _sv=$(ss_status_verdict "$STATUS_LOG"); then
+		pass "boot $1: TC-01 first run stayed closed from the first answer ($_sv; record $STATUS_LOG)"
+	else
+		fail "boot $1: TC-01 first run was not shown closed from the first answer: $(printf '%s' "$_sv" | tr '\n' ' ')(record $STATUS_LOG)"
+	fi
+}
 
 needles_scan() {
 	if [ -s "$WORK/operator/needles" ]; then console_scan; fi

@@ -136,8 +136,10 @@
 #      door, a passkey sign-in as administrator at sso-updsmoke.local, and a
 #      password and recovery code sign-in as administrator. A failed wait or
 #      step at any of these points fails the run. TC-01's record of boot
-#      2's GET /api/auth/status, above, runs too, and fails the run on any
-#      firstRun:true, however brief. None of the old base's other steps
+#      2's GET /api/auth/status, above, runs too, and again across boot 3
+#      (into $WORK/status-boot3.log, from before boot 3's QEMU until just
+#      before its power-off), and each fails the run on any firstRun:true,
+#      however brief. None of the old base's other steps
 #      above run. On arm64 the identity service is masked (below), so
 #      boot 1 prints one ::notice:: naming the base, the 2026-11-08 ruling
 #      and IDT-16 on the bench (geekdojo/geekdojo-brain#1018), no operator
@@ -252,10 +254,12 @@ SIGNIN="$HERE/lib/signin.py"
 CONSOLE_HOST=updsmoke.local
 # shellcheck disable=SC2034 # read by test/lib/update-cf3.sh (operator_env)
 APP_HOST=signin.updsmoke.internal
-# Issue TC-01's record of boot 2's GET /api/auth/status (#1012): one line per
-# read, from before boot 2's QEMU starts; the stop file ends it.
+# Issue TC-01's record of a boot's GET /api/auth/status (#1012): one line per
+# read, from before the boot's QEMU starts; its stop file ends it.
+# status_record_start (test/lib/update-cf3.sh) sets STATUS_LOG and
+# STATUS_STOP for the boot it records; this is boot 2's, which the move's
+# status_probe also appends to.
 STATUS_LOG="$WORK/status-boot2.log"
-STATUS_STOP="$WORK/status-boot2.stop"
 SR_PID=""
 
 rm -rf "$WORK"
@@ -442,18 +446,6 @@ signin() {
 status_fetch() {
 	curl -s --connect-to "${CONSOLE_HOST}:443:127.0.0.1:${HTTPS_PORT}" --cacert "$WORK/operator/mesh-ca.pem" \
 		--max-time 2 -o "$1" -w '%{http_code}' "https://${CONSOLE_HOST}/api/auth/status" 2>/dev/null || true
-}
-# status_record_end — stop TC-01's poller and print its verdict.
-status_record_end() {
-	[ -n "$SR_PID" ] || return 0
-	: >"$STATUS_STOP"
-	wait "$SR_PID" 2>/dev/null
-	SR_PID=""
-	if _sv=$(ss_status_verdict "$STATUS_LOG"); then
-		pass "boot 2: TC-01 first run stayed closed from the first answer ($_sv; record $STATUS_LOG)"
-	else
-		fail "boot 2: TC-01 first run was not shown closed from the first answer: $(printf '%s' "$_sv" | tr '\n' ' ')(record $STATUS_LOG)"
-	fi
 }
 # The move's probes and ALIVEs (#1012).
 status_probe() { ss_status_probe status_fetch "$STATUS_LOG"; }
@@ -680,16 +672,11 @@ else
 	expect "slot B boot marker" "$NEW_VERSION" "$(fat_cat "$DISK" 1 rasputin-boot-version-B | tr -d '\n')"
 	expect "slot B's kernel on the ESP is the new kernel" "$NEW_ID" "$(slot_kernel_id "$DISK" B || echo none)"
 fi
-# TC-01 (#1012), from an old base or on a CF-3 leg whose operator boot 1
-# made (#1152, F-1152-06): the poller starts before boot 2's QEMU, so its
+# TC-01 (#1012), when status_record_wanted 2: from an old base or on a
+# CF-3 leg whose operator boot 1 made (#1152, F-1152-06): the poller starts before boot 2's QEMU, so its
 # first reads find no hostfwd bound and go unanswered; boot 1's QEMU has
 # already exited (poweroff_guest waits on it).
-if status_record_wanted; then
-	rm -f "$STATUS_LOG" "$STATUS_STOP"
-	ss_status_record status_fetch "$STATUS_LOG" "$STATUS_STOP" "$BUDGET" 1 &
-	SR_PID=$!
-	echo "boot 2: TC-01's record of GET /api/auth/status is $STATUS_LOG"
-fi
+status_record_start 2
 if boot 2; then
 	expect "boot 2: running slot" B "$(cmdline_slot)"
 	expect "boot 2: running kernel is the new build's" "$NEW_ID" "$(running_id)"
@@ -1048,10 +1035,10 @@ if boot 2; then
 	if [ "$ARCH" = amd64 ]; then
 		ssh_guest 'rauc status mark-bad booted' 2>&1 | sed 's/^/    rauc: /'
 	fi
-	status_record_end
+	status_record_end 2
 	poweroff_guest
 else
-	status_record_end
+	status_record_end 2
 	fail "the updated slot did not come up"
 fi
 
@@ -1063,6 +1050,10 @@ if [ "$ARCH" = arm64 ]; then
 	expect "slot A's boot partition is untouched by the update" "$A_BOOT_BEFORE" "$(part_hash "$DISK" 2)"
 	arm64_load_slot "${ALL_PART:-2}"
 fi
+# TC-01's record again on a CF-3 leg whose operator boot 1 made, from before
+# boot 3's QEMU: first run stays closed on the old slot after the fallback
+# too (#1152, F-1152-06).
+status_record_start 3
 if boot 3; then
 	expect "boot 3: running slot" A "$(cmdline_slot)"
 	expect "boot 3: running kernel is slot A's own" "$OLD_ID" "$(running_id)"
@@ -1089,8 +1080,10 @@ if boot 3; then
 	# The CF-3 operator signs in on the old slot after mark-bad and GRUB's
 	# fallback (#1152). api_https_wait fails the run itself.
 	cf3_signin_again 3
+	status_record_end 3
 	poweroff_guest
 else
+	status_record_end 3
 	fail "slot A did not come back after the rollback"
 fi
 
