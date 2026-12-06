@@ -209,6 +209,8 @@ KID="$HERE/../scripts/kernel-id.sh"
 . "$HERE/lib/identity-ready.sh"
 # The sign-in through the console and the move's facts (#993, #1012).
 . "$HERE/lib/smoke-signin.sh"
+# The operator's glue at each boot, the CF-3 leg's included (#1152).
+. "$HERE/lib/update-cf3.sh"
 
 case "$ARCH" in amd64|arm64) ;; *) echo "::error::unknown arch '$ARCH'"; exit 2 ;; esac
 for f in "$OLD_IMG" "$BUNDLE" "$NEW_IMG"; do
@@ -246,6 +248,7 @@ SIGNIN="$HERE/lib/signin.py"
 # The console's own name and its home and app doors (cluster id updsmoke,
 # the seed's), each sent to the HTTPS hostfwd.
 CONSOLE_HOST=updsmoke.local
+# shellcheck disable=SC2034 # read by test/lib/update-cf3.sh (operator_env)
 APP_HOST=signin.updsmoke.internal
 # Issue TC-01's record of boot 2's GET /api/auth/status (#1012): one line per
 # read, from before boot 2's QEMU starts; the stop file ends it.
@@ -462,19 +465,6 @@ move_alive() {
 # (ss_session_admin's FETCH).
 signin_me() { me_fetch "$CONSOLE_HOST" "$HTTPS_PORT" "$WORK/operator/mesh-ca.pem" "$WORK/operator/signin.jar" "$1"; }
 enrol_me() { me_fetch "$CONSOLE_HOST" "$HTTPS_PORT" "$WORK/operator/mesh-ca.pem" "$WORK/operator/enrol.jar" "$1"; }
-# operator_env — smoke-signin.sh's collaborators for the operator, which the
-# move and the CF-3 leg share: signin.py, the operator's 0700 state, the doors
-# file (written here), the base's controlplane CA and the HTTPS hostfwd. 1,
-# with SG_FAIL set, when the doors file cannot be written.
-operator_env() {
-	SS_SIGNIN="$SIGNIN" SS_STATE="$WORK/operator" SS_DOORS="$WORK/doors.json" SS_CA="$WORK/operator/mesh-ca.pem"
-	SS_CONNECT="127.0.0.1:${HTTPS_PORT}" SS_LABEL="$OPERATOR"
-	ss_doors_file "$CONSOLE_HOST" "$APP_HOST" "$SS_DOORS" \
-		|| { sg_fail "the doors file $SS_DOORS could not be written"; return 1; }
-}
-# cf3_status_probe — the CF-3 sign-ins' PROBE for sign-in being ready
-# (#1152), recorded in its own file.
-cf3_status_probe() { ss_status_probe status_fetch "$WORK/status-cf3.log"; }
 # needle_count — the lines of the operator's needles file.
 needle_count() { _nc=$(grep -c . "$WORK/operator/needles" 2>/dev/null); echo "${_nc:-0}"; }
 
@@ -619,31 +609,10 @@ case "$BASE_CEREMONY" in
 esac
 # The CF-3 leg (#1152): on an identity base, amd64 makes the operator here
 # and signs it in after the update (boot 2) and after the fallback (boot 3).
-# CF3_MADE=yes only when the make passed; every other path has failed.
+# CF3_MADE=yes only when the make passed; every other path has failed
+# (test/lib/update-cf3.sh).
 CF3_MODE=$(ss_cf3_mode "$BASE_CEREMONY" "$ARCH") || die "$CF3_MODE"
-CF3_MADE=""
-case "$CF3_MODE" in
-	old)
-		if signin legacy-register; then
-			pass "boot 1: $OPERATOR registered on $OLD_VERSION through the old console ceremony"
-		else
-			fail "boot 1: $OPERATOR could not be registered on $OLD_VERSION: $SIGNIN_WHY"
-		fi
-		;;
-	bench)
-		echo "::notice::update-smoke ($ARCH): the base $OLD_VERSION is an identity release (its /api/auth/status has firstRun); arm64 masks the identity service here (Bryce, 2026-11-08), so the CF-3 operator's sign-in after the update and the fallback is IDT-16 on the bench (geekdojo/geekdojo-brain#1018): no operator, TC-01 record, move or boot-3 operator check runs"
-		;;
-	signin)
-		if ! identity_realm_wait 2 ssh_guest qemu_alive; then
-			fail "boot 1: realm rasputin never answered on $OLD_VERSION: $IR_LAST"
-		elif operator_env && ss_operator_make "sso-$CONSOLE_HOST" qemu_alive; then
-			CF3_MADE=yes
-			pass "boot 1: the CF-3 operator $OPERATOR was made on $OLD_VERSION (roles $SS_MADE_ROLES), its recovery codes saved and a passkey at sso-$CONSOLE_HOST"
-		else
-			fail "boot 1: the CF-3 operator could not be made on $OLD_VERSION: $SG_FAIL"
-		fi
-		;;
-esac
+cf3_boot1
 # The base's store state (THE BASE'S STORE STATE, above). The api goes first,
 # because it is what starts and restarts the store; a base with no
 # openbao.service has nothing to stop. The listing is the seal-key script's own
@@ -770,17 +739,7 @@ if boot 2; then
 	fi
 	# The CF-3 operator signs in after the update (#1152), before the store
 	# leg, which restarts the api. api_https_wait fails the run itself.
-	if [ "$CF3_MODE" = signin ]; then
-		if [ "$CF3_MADE" != yes ]; then
-			echo "boot 2: the CF-3 sign-in is skipped: boot 1 did not make the operator, and has failed the leg"
-		elif api_https_wait; then
-			if ss_operator_signin "sso-$CONSOLE_HOST" cf3_status_probe qemu_alive; then
-				pass "boot 2: the CF-3 operator $OPERATOR signed in after the update by passkey (roles $SS_PASSKEY_ROLES) and by password and recovery code (roles $SS_RECOVERY_ROLES)"
-			else
-				fail "boot 2: the CF-3 operator $OPERATOR could not sign in after the update: $SG_FAIL"
-			fi
-		fi
-	fi
+	cf3_signin_again 2
 	# The secrets-store binary (geekdojo/geekdojo-brain#798). Only busybox
 	# applets the image has: no stat and no pgrep, so ls -ln and pidof.
 	BAO_LINE="$(ssh_guest '/usr/bin/bao version' 2>/dev/null | tr -d '\r' | head -1)"
@@ -1126,19 +1085,7 @@ if boot 3; then
 	fi
 	# The CF-3 operator signs in on the old slot after mark-bad and GRUB's
 	# fallback (#1152). api_https_wait fails the run itself.
-	if [ "$CF3_MODE" = signin ]; then
-		if [ "$CF3_MADE" != yes ]; then
-			echo "boot 3: the CF-3 sign-in is skipped: boot 1 did not make the operator, and has failed the leg"
-		elif api_https_wait; then
-			if ! identity_realm_wait 2 ssh_guest qemu_alive; then
-				fail "boot 3: realm rasputin never answered on the old slot after the fallback: $IR_LAST"
-			elif ss_operator_signin "sso-$CONSOLE_HOST" cf3_status_probe qemu_alive; then
-				pass "boot 3: the CF-3 operator $OPERATOR signed in on the old slot after the fallback by passkey (roles $SS_PASSKEY_ROLES) and by password and recovery code (roles $SS_RECOVERY_ROLES)"
-			else
-				fail "boot 3: the CF-3 operator $OPERATOR could not sign in on the old slot after the fallback: $SG_FAIL"
-			fi
-		fi
-	fi
+	cf3_signin_again 3
 	poweroff_guest
 else
 	fail "slot A did not come back after the rollback"
@@ -1178,7 +1125,7 @@ console_scan() {
 }
 # Whenever the sign-in client saved a secret (legacy-register, or the CF-3
 # create-account, even when a later step failed), its needles are scanned for.
-[ -s "$WORK/operator/needles" ] && console_scan
+needles_scan
 
 echo "== consoles: $WORK/console-{1,2,3}.log"
 if [ "$FAILS" -gt 0 ]; then

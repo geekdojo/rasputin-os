@@ -3,8 +3,9 @@
 # wrapper and its fact polls (geekdojo/geekdojo-brain#993, TC-993-22), and
 # the update smoke's move facts and the step sequence both smokes share
 # (geekdojo/geekdojo-brain#1012, TC-1012-08 to -11, -16 and -19), and the
-# CF-3 leg's path choice, operator make and sign-ins
-# (geekdojo/geekdojo-brain#1152, TC-1152-02 to -04).
+# CF-3 leg's path choice, operator make and sign-ins, and the update
+# smoke's operator glue at each boot in test/lib/update-cf3.sh
+# (geekdojo/geekdojo-brain#1152, TC-1152-02 to -04 and -08 to -10).
 #
 # How. smoke_signin runs a stub signin.py (a python3 script that prints the
 # line and exits with the status the case puts in its environment, and writes
@@ -545,6 +546,140 @@ answers '- ' '200 {"firstRun":false,"ready":false}' '200 {"firstRun":false,"read
 cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
 check "TC-1152-04 a status that becomes ready on the third read: the sign-ins run after it" \
 	"$(yes_if test "$RC:$RAN" = "0:status|status|status|door-page|sign-in passkey|sign-in recovery-code|")" "rc=$RC ran=$RAN"
+
+echo "== the update smoke's operator glue, test/lib/update-cf3.sh (TC-1152-08, TC-1152-09)"
+# update-smoke.sh's collaborators, stubbed: each logs what it ran to CF3_LOG
+# and answers from a variable the case sets. signin.py is the CF-3 stub above
+# (operator_env points SS_SIGNIN at SIGNIN), and the status FETCH is
+# fetch_script, so smoke-signin.sh's make and sign-ins run for real.
+# shellcheck source=test/lib/update-cf3.sh
+. "$LIB/update-cf3.sh"
+# shellcheck disable=SC2034 # read by update-cf3.sh
+SIGNIN="$TMP/cf3.py" OPERATOR=op CONSOLE_HOST=c1.local APP_HOST=app.local HTTPS_PORT=18443 OLD_VERSION=2026.12.0 ARCH=amd64
+WORK="$TMP/work"
+mkdir -p "$WORK/operator"
+pass() { echo "PASS: $*"; }
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+signin() {
+	echo "signin $*" >>"$CF3_LOG"
+	[ "$LEGACY_RC" = 0 ] && return 0
+	# shellcheck disable=SC2034 # read by update-cf3.sh
+	SIGNIN_WHY="FAIL fact=register: refused"
+	return 1
+}
+api_https_wait() {
+	echo api >>"$CF3_LOG"
+	[ "$API_RC" = 0 ] && return 0
+	fail "the api's HTTPS /healthz did not answer 200 in 0s"
+	return 1
+}
+identity_realm_wait() { echo "realm $*" >>"$CF3_LOG"; IR_LAST=$REALM_LAST; return "$REALM_RC"; }
+status_fetch() { echo status >>"$CF3_LOG"; fetch_script "$@"; }
+console_scan() { echo scan >>"$CF3_LOG"; }
+qemu_alive() { :; }
+# glue FUNCTION ARG... — FUNCTION through cf3_run with FAILS from 0; then
+# the stubs' answers go back to passing.
+glue() {
+	FAILS=0
+	cf3_run "$@"
+	LEGACY_RC=0 API_RC=0 REALM_RC=0 REALM_LAST="stopped: keycloak.service is failed"
+}
+LEGACY_RC=0 API_RC=0 REALM_RC=0 REALM_LAST="stopped: keycloak.service is failed"
+answers '200 {"firstRun":false,"ready":true}'
+REALM="realm 2 ssh_guest qemu_alive|"
+SIGNED="status|door-page|sign-in passkey|sign-in recovery-code|"
+# one_line GOT WANT — GOT is WANT. The cases pass "...|<last line of OUT>":
+# smoke-signin.sh's own waits and steps print their lines before it.
+one_line() { [ "$1" = "$2" ]; }
+
+CF3_MODE=old CF3_MADE=yes
+glue cf3_boot1
+check "TC-1152-10 boot 1, old base: legacy-register runs, one pass, no CF-3 operator" \
+	"$(yes_if one_line "$FAILS|$CF3_MADE|$RAN|$OUT" "0||signin legacy-register||PASS: boot 1: op registered on 2026.12.0 through the old console ceremony")" "$FAILS|$CF3_MADE|$RAN|$OUT"
+LEGACY_RC=1
+glue cf3_boot1
+check "TC-1152-10 boot 1, old base: legacy-register fails, one fail naming signin.py's sentence" \
+	"$(yes_if one_line "$FAILS|$OUT" "1|FAIL: boot 1: op could not be registered on 2026.12.0: FAIL fact=register: refused")" "$FAILS|$OUT"
+
+CF3_MODE=bench ARCH=arm64
+glue cf3_boot1
+check "TC-1152-09 boot 1, arm64 identity base: one ::notice:: naming the base, the ruling and IDT-16, nothing run, no fail" \
+	"$(holds '[ "$FAILS|$CF3_MADE|$RAN" = "0||" ] && [ "$(printf "%s\n" "$OUT" | wc -l | tr -d " ")" = 1 ] && contains "::notice::update-smoke (arm64): the base 2026.12.0 is an identity release" "$OUT" && contains "(Bryce, 2026-11-08)" "$OUT" && contains "IDT-16 on the bench (geekdojo/geekdojo-brain#1018)" "$OUT"')" "$FAILS|$CF3_MADE|$RAN|$OUT"
+for b in 2 3; do
+	glue cf3_signin_again "$b"
+	check "TC-1152-09 boot $b, arm64 identity base: no CF-3 step runs, nothing printed" "$(yes_if test "$FAILS|$RAN|$OUT" = "0||")" "$FAILS|$RAN|$OUT"
+done
+glue needles_scan
+check "TC-1152-09 no needles file: no secrets scan runs" "$(yes_if test "$RAN" = "")" "$RAN"
+ARCH=amd64
+
+CF3_MODE=signin CF3_MADE=yes REALM_RC=1
+glue cf3_boot1
+check "TC-1152-08 boot 1: a failed realm wait is one fail naming IR_LAST, no make, CF3_MADE unset" \
+	"$(yes_if one_line "$FAILS|$CF3_MADE|$RAN|$OUT" "1||$REALM|FAIL: boot 1: realm rasputin never answered on 2026.12.0: stopped: keycloak.service is failed")" "$FAILS|$CF3_MADE|$RAN|$OUT"
+CF3_MADE=yes
+export CF3_CREATE_ACCOUNT="1|FAIL fact=page: no"
+glue cf3_boot1
+check "TC-1152-08 boot 1: a failed make is one fail naming SG_FAIL, CF3_MADE unset" \
+	"$(yes_if one_line "$FAILS|$CF3_MADE|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "1||${REALM}door-page|create-account||FAIL: boot 1: the CF-3 operator could not be made on 2026.12.0: signin.py create-account did not pass")" "$FAILS|$CF3_MADE|$RAN|$OUT"
+CF3_MADE=yes WORK="$TMP/no-such-dir"
+glue cf3_boot1
+check "TC-1152-08 boot 1: an unwritable doors file is one fail, no make, CF3_MADE unset" \
+	"$(holds '[ "$FAILS|$CF3_MADE|$RAN" = "1||$REALM" ] && contains "FAIL: boot 1: the CF-3 operator could not be made on 2026.12.0: the doors file $TMP/no-such-dir/doors.json could not be written" "$OUT"')" "$FAILS|$CF3_MADE|$RAN|$OUT"
+WORK="$TMP/work"
+glue cf3_boot1
+check "TC-1152-05 boot 1: realm, door, create-account and enrol passkey in order, one pass, CF3_MADE=yes" \
+	"$(yes_if one_line "$FAILS|$CF3_MADE|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "0|yes|${REALM}door-page|create-account|enrol passkey||PASS: boot 1: the CF-3 operator op was made on 2026.12.0 (roles admin), its recovery codes saved and a passkey at sso-c1.local")" "$FAILS|$CF3_MADE|$RAN|$OUT"
+check "TC-1152-05 boot 1: operator_env points smoke-signin.sh at the operator's state, the doors file, the CA and the hostfwd" \
+	"$(holds '[ "$SS_STATE|$SS_DOORS|$SS_CA|$SS_CONNECT|$SS_LABEL" = "$WORK/operator|$WORK/doors.json|$WORK/operator/mesh-ca.pem|127.0.0.1:18443|op" ] && [ "$(jq -r .home.origin "$WORK/doors.json")" = https://sso-c1.local ]')" \
+	"$SS_STATE|$SS_DOORS|$SS_CA|$SS_CONNECT|$SS_LABEL"
+
+CF3_MADE=""
+for b in 2 3; do
+	glue cf3_signin_again "$b"
+	check "TC-1152-08 boot $b: CF3_MADE unset skips the sign-in with one line (boot 1 has failed the leg)" \
+		"$(yes_if one_line "$FAILS|$RAN|$OUT" "0||boot $b: the CF-3 sign-in is skipped: boot 1 did not make the operator, and has failed the leg")" "$FAILS|$RAN|$OUT"
+done
+CF3_MADE=yes
+for b in 2 3; do
+	API_RC=1
+	glue cf3_signin_again "$b"
+	check "TC-1152-08 boot $b: a failed api wait is the run's fail, no sign-in" \
+		"$(yes_if test "$FAILS|$RAN" = "1|api|")" "$FAILS|$RAN|$OUT"
+done
+export CF3_SIGN_IN_PASSKEY="1|FAIL fact=page: no"
+glue cf3_signin_again 2
+check "TC-1152-08 boot 2: a failed sign-in is one fail naming SG_FAIL, no realm wait" \
+	"$(yes_if one_line "$FAILS|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "1|api|status|door-page|sign-in passkey||FAIL: boot 2: the CF-3 operator op could not sign in after the update: signin.py sign-in passkey did not pass")" "$FAILS|$RAN|$OUT"
+glue cf3_signin_again 2
+check "TC-1152-06 boot 2: the api wait, then the sign-ins, one pass with both roles" \
+	"$(yes_if one_line "$FAILS|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "0|api|$SIGNED|PASS: boot 2: the CF-3 operator op signed in after the update by passkey (roles admin) and by password and recovery code (roles admin)")" "$FAILS|$RAN|$OUT"
+for last in "stopped: keycloak.service is failed" "stopped: the start-hold record says hold"; do
+	REALM_RC=1 REALM_LAST=$last
+	glue cf3_signin_again 3
+	check "TC-1152-08 boot 3: a realm wait that '$last' is one fail, no sign-in" \
+		"$(yes_if one_line "$FAILS|$RAN|$OUT" "1|api|$REALM|FAIL: boot 3: realm rasputin never answered on the old slot after the fallback: $last")" "$FAILS|$RAN|$OUT"
+done
+export CF3_SIGN_IN_RECOVERY_CODE="1|FAIL fact=code: refused"
+glue cf3_signin_again 3
+check "TC-1152-08 boot 3: a failed sign-in is one fail naming SG_FAIL" \
+	"$(yes_if one_line "$FAILS|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "1|api|$REALM$SIGNED|FAIL: boot 3: the CF-3 operator op could not sign in on the old slot after the fallback: signin.py sign-in recovery-code did not pass")" "$FAILS|$RAN|$OUT"
+glue cf3_signin_again 3
+check "TC-1152-07 boot 3: the api and realm waits, then the sign-ins, one pass with both roles" \
+	"$(yes_if one_line "$FAILS|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "0|api|$REALM$SIGNED|PASS: boot 3: the CF-3 operator op signed in on the old slot after the fallback by passkey (roles admin) and by password and recovery code (roles admin)")" "$FAILS|$RAN|$OUT"
+
+# The leg whose create-account saved secrets and whose passkey enrol failed:
+# boot 1 fails it, boots 2 and 3 skip, and the needles are still scanned for.
+cf3_leg() { cf3_boot1; cf3_signin_again 2; cf3_signin_again 3; needles_scan; }
+CF3_MODE=signin
+echo "password-and-codes" >"$WORK/operator/needles"
+export CF3_ENROL_PASSKEY="1|FAIL fact=passkey: no"
+glue cf3_leg
+check "TC-1152-08 a make that fails after create-account: one fail, both sign-ins skipped, the needles scanned for" \
+	"$(holds '[ "$FAILS|$CF3_MADE|$RAN" = "1||${REALM}door-page|create-account|enrol passkey|scan|" ] && [ "$(printf "%s\n" "$OUT" | grep -c "the CF-3 sign-in is skipped")" = 2 ]')" "$FAILS|$CF3_MADE|$RAN|$OUT"
+: >"$WORK/operator/needles"
+glue needles_scan
+check "TC-1152-08 an empty needles file: no secrets scan runs" "$(yes_if test "$RAN" = "")" "$RAN"
 
 if [ "$fails" -ne 0 ]; then
 	echo "smoke-signin-test ($SS_TEST_SHELL): $fails failed"
