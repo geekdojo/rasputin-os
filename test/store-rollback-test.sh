@@ -55,7 +55,7 @@ fi
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
 SCRIPT="$OVERLAY/usr/lib/rasputin/store-rollback/rasputin-store-rollback.sh"
-for f in "$SCRIPT" "$OVERLAY/usr/lib/rasputin/outcome/outcome.sh" "$OVERLAY/usr/lib/rasputin/store-swap/swap.sh"; do
+for f in "$SCRIPT" "$OVERLAY/usr/lib/rasputin/outcome/outcome.sh" "$OVERLAY/usr/lib/rasputin/store-swap/swap.sh" "$OVERLAY/usr/lib/rasputin/version-gate/version.sh"; do
 	[ -f "$f" ] || { echo "FAILED: the file $f is missing." >&2; exit 1; }
 done
 

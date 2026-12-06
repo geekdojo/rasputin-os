@@ -6,7 +6,10 @@
 # CF-3 leg's path choice, operator make and sign-ins, and the update
 # smoke's operator glue at each boot in test/lib/update-cf3.sh
 # (geekdojo/geekdojo-brain#1152, TC-1152-02 to -04 and -08 to -10, and
-# TC-01's first-run-closed record at boots 2 and 3, F-1152-06).
+# TC-01's first-run-closed record at boots 2 and 3, F-1152-06), and the
+# identity version gate's leg of it (geekdojo/geekdojo-brain#1009,
+# TC-1009-18): the boot-3 outcome wanted, the boot-1 copy and the boot-3
+# record, against a stubbed ssh_guest.
 #
 # How. smoke_signin runs a stub signin.py (a python3 script that prints the
 # line and exits with the status the case puts in its environment, and writes
@@ -736,6 +739,94 @@ check "TC-1152-08 a make that fails after create-account: one fail, both sign-in
 : >"$WORK/operator/needles"
 glue needles_scan
 check "TC-1152-08 an empty needles file: no secrets scan runs" "$(yes_if test "$RAN" = "")" "$RAN"
+
+echo "== the identity version gate's leg, test/lib/update-cf3.sh (TC-1009-18)"
+# shellcheck source=board/rasputin/common/rootfs-overlay/usr/lib/rasputin/version-gate/version.sh
+. "$ROOT/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/version-gate/version.sh"
+for row in "26.8.2 26.8.2 yes current" "26.8.2 26.7.5 yes current" "26.8.2 26.9.0 yes restored" "26.8.2 26.9.0 no refused" \
+	"26.8.2 26.8.10 no refused" "26.8.2 26.8.2 no current"; do
+	# shellcheck disable=SC2086 # the row's words, split on purpose
+	set -- $row
+	OUT=$(cf3_rollback_want "$1" "$2" "$3"); RC=$?
+	check "TC-1009-18 cf3_rollback_want $1 $2 $3: $4" "$(yes_if test "$RC|$OUT" = "0|$4")" "$RC|$OUT"
+done
+for row in "v26.8.2 26.9.0" "26.8.2 26.9"; do
+	# shellcheck disable=SC2086 # the row's words, split on purpose
+	set -- $row
+	OUT=$(cf3_rollback_want "$1" "$2" yes); RC=$?
+	check "TC-1009-18 cf3_rollback_want $1 $2: an unparseable version ends the run (rc 2, a sentence)" \
+		"$(holds '[ "$RC" = 2 ] && contains "does not parse" "$OUT"')" "$RC|$OUT"
+done
+# The stubbed guest: logs each command it is given to SSH_LOG and answers
+# the gate fact with GATE_SAYS, the marker with MARKER_SAYS, the copy's
+# check with COPYCHK_SAYS and the record with RECORD_SAYS; the copy itself
+# exits COPY_RC.
+SSH_LOG="$TMP/ssh.log"
+ssh_guest() {
+	printf '%s\n--\n' "$1" >>"$SSH_LOG"
+	case "$1" in
+		*rasputin-identity-rollback.sh*) printf '%s\r\n' "$GATE_SAYS" ;;
+		*identity_copy_make*) return "$COPY_RC" ;;
+		*"ls -ln /var/lib/rasputin/identity-preupdate.tar"*) printf '%s\r\n' "$COPYCHK_SAYS" ;;
+		*"ls -ln /var/lib/rasputin/identity-rolled-back.tar"*) printf '%s\r\n' "$ASIDE_SAYS" ;;
+		*"cat /var/lib/rasputin/identity/keycloak-version"*) printf '%s\r\n' "$MARKER_SAYS" ;;
+		*rasputin-identity-rollback/outcome*) printf '%s\r\n' "$RECORD_SAYS" ;;
+	esac
+}
+# shellcheck disable=SC2034 # read by update-cf3.sh
+CF3_COPY_LIB="$LIB/identity-copy.sh" KC_PIN=26.9.0 BUDGET=3 SS_POLL=0
+gate() {
+	FAILS=0; : >"$SSH_LOG"
+	"$@" >"$TMP/gate.out" 2>&1; RC=$?
+	OUT=$(cat "$TMP/gate.out"); SSHED=$(cat "$SSH_LOG")
+}
+GATE_SAYS=yes MARKER_SAYS=26.8.2 COPY_RC=0 COPYCHK_SAYS="-rw------- 0:0
+26.8.2" ARCH=amd64
+gate cf3_copy_boot1
+check "TC-1009-18 cf3_copy_boot1, a base with the gate: rc 0, CF3_GATE yes, CF3_COPY yes, the base marker read, two passes" \
+	"$(holds '[ "$RC|$CF3_GATE|$CF3_COPY|$CF3_BASE_KC|$FAILS" = "0|yes|yes|26.8.2|0" ] && [ "$(printf "%s\n" "$OUT" | grep -c "^PASS: boot 1: ")" = 2 ]')" "$RC|$CF3_GATE|$CF3_COPY|$CF3_BASE_KC|$FAILS|$OUT"
+check "TC-1009-18 cf3_copy_boot1: the base marker is read, keycloak-db.service stopped, and the copy written to identity-preupdate.tar with the base marker" \
+	"$(holds 'contains "cat /var/lib/rasputin/identity/keycloak-version" "$SSHED" && contains "systemctl stop keycloak-db.service" "$SSHED" && contains "identity_copy_make /var/lib/rasputin/identity-db/data '"'"'26.8.2'"'"' /var/lib/rasputin/identity-preupdate.tar" "$SSHED" && contains "identity_copy_make() {" "$SSHED"')" "$SSHED"
+COPY_RC=1
+gate cf3_copy_boot1
+check "TC-1009-18 cf3_copy_boot1: a copy that fails is one fail, CF3_COPY no" \
+	"$(holds '[ "$RC|$CF3_COPY|$FAILS" = "0|no|1" ] && contains "FAIL: boot 1: the pre-update identity copy could not be written" "$OUT"')" "$RC|$CF3_COPY|$FAILS|$OUT"
+COPY_RC=0 COPYCHK_SAYS="-rw-r--r-- 0:0
+26.8.2"
+gate cf3_copy_boot1
+check "TC-1009-18 cf3_copy_boot1: a copy that is not 0600 0:0 is one fail" "$(yes_if test "$FAILS" = 1)" "$FAILS|$OUT"
+GATE_SAYS=no
+gate cf3_copy_boot1
+check "TC-1009-18 cf3_copy_boot1, a base without the gate: exactly one ::notice::, no copy, nothing else over SSH" \
+	"$(holds '[ "$RC|$CF3_GATE|$CF3_COPY|$FAILS" = "0|no|no|0" ] && [ "$OUT" = "$(printf "%s\n" "$OUT" | grep "^::notice::update-smoke (amd64): the base 2026.12.0 has no identity version gate")" ] && [ "$(printf "%s\n" "$SSHED" | grep -c "^--$")" = 1 ]')" "$RC|$CF3_GATE|$FAILS|$OUT|$SSHED"
+GATE_SAYS=""
+gate cf3_copy_boot1
+check "TC-1009-18 cf3_copy_boot1, the fact unread: rc 2, CF3_WHY says why, so the run ends" \
+	"$(holds '[ "$RC|$FAILS" = "2|0" ] && contains "could not be read over SSH" "$CF3_WHY"')" "$RC|$CF3_WHY"
+GATE_SAYS=yes MARKER_SAYS=""
+gate cf3_copy_boot1
+check "TC-1009-18 cf3_copy_boot1, the base marker unread: rc 2, nothing stopped or written" \
+	"$(holds '[ "$RC" = 2 ] && ! contains "systemctl stop" "$SSHED"')" "$RC|$SSHED"
+ARCH=arm64 GATE_SAYS=yes MARKER_SAYS=26.8.2
+gate cf3_copy_boot1
+check "TC-1009-18 cf3_copy_boot1 on arm64: nothing runs" "$(yes_if test "$RC|$OUT|$SSHED" = "0||")" "$RC|$OUT|$SSHED"
+ARCH=amd64
+# cf3_gate_boot3, after a boot 1 that wrote the copy at 26.8.2 (KC_PIN 26.9.0).
+CF3_GATE=yes CF3_BASE_KC=26.8.2 CF3_COPY=yes RECORD_SAYS=restored MARKER_SAYS=26.8.2
+ASIDE_SAYS="-rw------- 1 0 0 10240 Dec  6 10:00 /var/lib/rasputin/identity-rolled-back.tar"
+gate cf3_gate_boot3
+check "TC-1009-18 cf3_gate_boot3: restored as wanted, the set-aside copy 0600 0:0 and the base marker: three passes" \
+	"$(holds '[ "$RC|$FAILS" = "0|0" ] && [ "$(printf "%s\n" "$OUT" | grep -c "^PASS: boot 3: ")" = 3 ]')" "$RC|$FAILS|$OUT"
+RECORD_SAYS=refused
+gate cf3_gate_boot3
+check "TC-1009-18 cf3_gate_boot3: a record that is not the wanted outcome is one fail naming both" \
+	"$(holds '[ "$FAILS" = 1 ] && contains "recorded '"'"'refused'"'"', want restored" "$OUT"')" "$FAILS|$OUT"
+RECORD_SAYS=""
+gate cf3_gate_boot3
+check "TC-1009-18 cf3_gate_boot3: no record is one fail" "$(holds '[ "$FAILS" = 1 ] && contains "wrote no record" "$OUT"')" "$FAILS|$OUT"
+CF3_GATE=no
+gate cf3_gate_boot3
+check "TC-1009-18 cf3_gate_boot3 when the base has no gate: nothing runs" "$(yes_if test "$RC|$OUT|$SSHED" = "0||")" "$RC|$OUT|$SSHED"
 
 if [ "$fails" -ne 0 ]; then
 	echo "smoke-signin-test ($SS_TEST_SHELL): $fails failed"

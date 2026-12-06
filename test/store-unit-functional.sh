@@ -196,6 +196,8 @@ STOREINIT="$OVERLAY/usr/lib/rasputin/store-init/rasputin-store-init.sh"
 STORERESTORE="$OVERLAY/usr/lib/rasputin/store-restore/rasputin-store-restore.sh"
 STOREROLLBACK="$OVERLAY/usr/lib/rasputin/store-rollback/rasputin-store-rollback.sh"
 STORESWAP="$OVERLAY/usr/lib/rasputin/store-swap/swap.sh"
+# The version helpers the store gate sources (geekdojo/geekdojo-brain#1009).
+VERSIONGATE="$OVERLAY/usr/lib/rasputin/version-gate/version.sh"
 STOREMIGRATE="$OVERLAY/usr/lib/rasputin/store-migrate/rasputin-store-migrate.sh"
 APIUNIT="$OVERLAY/etc/systemd/system/rasputin-api.service"
 PUNIT="$OVERLAY/etc/systemd/system/rasputin-store-provision.service"
@@ -218,7 +220,7 @@ for t in openssl make curl tar jq; do
 	command -v "$t" >/dev/null 2>&1 || { echo "FAILED: this test needs $t, and it is not on PATH."; exit 1; }
 done
 for f in "$UNIT" "$TMPFILES" "$POSTBUILD" "$PKG/openbao.mk" "$PKG/openbao.hash" "$TLS_REFUSAL" \
-	"$STOREINIT" "$STORERESTORE" "$STOREROLLBACK" "$STOREMIGRATE" "$STORESWAP" "$APIUNIT" "$OUTCOME_LIB" "$APIPKG/rasputin-api.mk" "$APIPKG/rasputin-api.hash" "$PUNIT" "$PSCRIPT" "$PTSV"; do
+	"$STOREINIT" "$STORERESTORE" "$STOREROLLBACK" "$STOREMIGRATE" "$STORESWAP" "$VERSIONGATE" "$APIUNIT" "$OUTCOME_LIB" "$APIPKG/rasputin-api.mk" "$APIPKG/rasputin-api.hash" "$PUNIT" "$PSCRIPT" "$PTSV"; do
 	[ -f "$f" ] || { echo "FAILED: the file $f is missing."; exit 1; }
 done
 # The store's main config, which this test never writes for itself (TC-756-10).
@@ -297,6 +299,7 @@ fake_root() {
 		"$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-restore" \
 		"$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-rollback" \
 		"$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-swap" \
+		"$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/version-gate" \
 		"$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-migrate" \
 		"$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/outcome" \
 		"$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-provision" \
@@ -310,6 +313,7 @@ fake_root() {
 	cp "$STORERESTORE" "$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-restore/"
 	cp "$STOREROLLBACK" "$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-rollback/"
 	cp "$STORESWAP" "$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-swap/"
+	cp "$VERSIONGATE" "$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/version-gate/"
 	cp "$STOREMIGRATE" "$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/store-migrate/"
 	cp "$OUTCOME_LIB" "$_r/board/rasputin/common/rootfs-overlay/usr/lib/rasputin/outcome/"
 	cp "$APIPKG/rasputin-api.mk" "$APIPKG/rasputin-api.hash" "$_r/package/rasputin-api/"
@@ -405,6 +409,7 @@ install -D -m 0755 /overlay/usr/lib/rasputin/store-restore/rasputin-store-restor
 install -D -m 0755 /overlay/usr/lib/rasputin/store-rollback/rasputin-store-rollback.sh /usr/lib/rasputin/store-rollback/rasputin-store-rollback.sh
 install -D -m 0755 /overlay/usr/lib/rasputin/store-migrate/rasputin-store-migrate.sh /usr/lib/rasputin/store-migrate/rasputin-store-migrate.sh
 install -D -m 0644 /overlay/usr/lib/rasputin/store-swap/swap.sh /usr/lib/rasputin/store-swap/swap.sh
+install -D -m 0644 /overlay/usr/lib/rasputin/version-gate/version.sh /usr/lib/rasputin/version-gate/version.sh
 install -D -m 0644 /overlay/usr/lib/rasputin/outcome/outcome.sh /usr/lib/rasputin/outcome/outcome.sh
 # The store provisioner (#805): its unit, its script and the shipped
 # provision.tsv, verbatim.

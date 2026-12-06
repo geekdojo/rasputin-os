@@ -216,9 +216,13 @@
 0700  required  /var/lib/rasputin/identity-db/data                992  992
 0700  required  /var/lib/rasputin/keycloak                        991  991
 0700  required  /var/lib/rasputin/keycloak/data                   991  991
-# identity/ is root's and holds only the hold's start count: swept, below.
+# identity/ is root's and holds the hold's start count and the version
+# gate's marker and hold (geekdojo/geekdojo-brain#1009; lifecycle.md §5.5):
+# swept, below.
 0700  required  /var/lib/rasputin/identity
 0600  optional  /var/lib/rasputin/identity/start-failures
+0600  optional  /var/lib/rasputin/identity/keycloak-version
+0600  optional  /var/lib/rasputin/identity/keycloak-version-hold
 # The identity CA's key, beside the public identity-ca.pem in trust/.
 0600  optional  /var/lib/rasputin/trust/identity-ca.key
 # The pre-update copy and a rollback's aside copy of the identity data, root's,
@@ -262,7 +266,8 @@
 # — see the exemption above it: it is a certificate and a pin next to the keys,
 # and the keys are declared by name. openbao-seal/ holds nothing but the seal's
 # secrets, openbao-audit/ nothing but the audit log and identity/ nothing but
-# the identity service's start count, so all three are swept; the store's and
+# root's identity state files (the start count, the version marker and its
+# hold among them), so all three are swept; the store's and
 # the identity service's data directories and the leaf directories are not
 # (see their sections).
 sweep  /var/lib/rasputin/console

@@ -26,6 +26,11 @@
 # open the data an older one wrote, so moving it is the planned major-upgrade
 # item (geekdojo-brain lifecycle.md section 1.5), not a bump.
 #
+# Release ordering (geekdojo/geekdojo-brain#1009): the identity version gate
+# (rasputin-identity-rollback.sh) compares only the major,
+# RASPUTIN_POSTGRESQL_MAJOR, which a bump never changes (above), so a bump of
+# the minor needs no release ordering and ships in any release.
+#
 ################################################################################
 
 RASPUTIN_POSTGRESQL_VERSION = 18.7

@@ -1,0 +1,11 @@
+# The previous Keycloak release, 26.7.5, for test/identity-unit-functional.sh
+# scenarios 43 to 46 (geekdojo/geekdojo-brain#1009, TS-30): the pair at which
+# K-DOWNGRADE is shown, 26.7.5's schema lacking a column the pin's migration
+# adds. From https://repo1.maven.org/maven2/org/keycloak/keycloak-quarkus-dist/26.7.5/,
+# taken only after its Maven Central .asc verified against the key with
+# fingerprint 861AB50E8CC6611FB6BC01A6B8F12EA26FD6EEBA: the transcript is
+# geekdojo-brain
+# projects/rasputin/research/identity-evidence/958/raw/signature-verification-keycloak-26.7.5.txt
+# (sha256 79dd40ec78c4e27231cfe0ef38b6ef0cdc417904d67563a73d54d3fbc10810e6).
+# A test fixture only: no image ships it.
+sha256  87d680d13cf4600d232ca0433a2553c57ebf03e56f7718fc0d03a1a8705497c8  keycloak-quarkus-dist-26.7.5.tar.gz
