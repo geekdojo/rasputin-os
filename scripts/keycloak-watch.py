@@ -180,8 +180,9 @@ def release_records(releases, pin):
     Returns (records, has_heading). records maps an id to {"versions": the
     set of release versions recording it, "text": the item text, or None when
     only out-of-section mentions record it}. An in-section item's id is its
-    first CVE id, or keycloak-issue-N. A CVE named outside a Security fixes
-    section is recorded only for a release newer than pin. has_heading says
+    first CVE id, or keycloak-issue-N. A CVE named anywhere else, outside a
+    Security fixes section or in a non-item block inside one (a paragraph or
+    a table cell), is recorded only for a release newer than pin. has_heading says
     whether any release has a Security fixes heading at all.
     """
     records = {}
@@ -208,9 +209,7 @@ def release_records(releases, pin):
                     section = level
                     has_heading = True
                     continue
-            if section is not None:
-                if kind != "li":
-                    continue
+            if section is not None and kind == "li":
                 cves = CVE_RE.findall(text)
                 issue = ISSUE_RE.match(text)
                 if cves:

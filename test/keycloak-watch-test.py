@@ -326,6 +326,21 @@ class KeycloakWatchTest(unittest.TestCase):
         mention = rel("26.8.3", body(section("Bugs", "Regression after CVE-2026-99997 fix")))
         self.assertNotIn("CVE-2026-99997", note_ids([mention, listed], "26.8.2"))
 
+        # F-1013-10: a CVE in a non-item block (a paragraph, a table cell)
+        # inside a Security fixes section of a release newer than the pin is
+        # reported, not dropped.
+        for name, block in (
+                ("paragraph", "<p>Fixes CVE-2026-99996 in the admin console.</p>\n"),
+                ("table", "<table><tr><td>CVE-2026-99996</td><td>high</td></tr></table>\n")):
+            with self.subTest(block=name):
+                newer = rel("26.8.3", body("<h3>Security fixes</h3>\n" + block))
+                self.assertIn("CVE-2026-99996", note_ids([newer] + older, "26.8.2"))
+                run = Run(self, releases=[newer] + older)
+                rc, out, err = run.main()
+                self.assertEqual(rc, 0, err)
+                self.assertNotEqual(out, "0\n")
+                self.assertIn("`CVE-2026-99996`", run.output())
+
     # TC-1013-07: repository advisories, `>=` patched lists and fail-closed.
     def test_tc_1013_07_advisories(self):
         self.assertEqual(common.advisory_findings(ADVISORIES, (26, 8, 2), set()), [])
