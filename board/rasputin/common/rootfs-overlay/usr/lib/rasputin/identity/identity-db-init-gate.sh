@@ -76,7 +76,7 @@ OUTCOME_KMSG="${RASPUTIN_IDDBGATE_KMSG:-/dev/kmsg}"
 
 R_CREATED="The sign-in service's database was created on its first start."
 R_UNTOUCHED="The sign-in service's database already holds data, so it was left as it is."
-R_ARMED="The sign-in service's data is missing on a system where sign-in was already set up, so its database is held stopped rather than started empty. Restore the sign-in data from a backup of this cluster, through a repair session if nobody can sign in."
+R_ARMED="The sign-in service's data is missing on a system where sign-in was already set up, so its database is held stopped rather than started empty. Restore this cluster from a backup taken on this release."
 R_UNKNOWN="Whether sign-in was already set up on this system could not be read, so the sign-in service's database is held stopped."
 R_UNREADABLE="The sign-in service's data could not be read, so its database is held stopped."
 R_PREPARE="The sign-in service's database could not be prepared for its first start, so it is held stopped until the next start."
