@@ -89,6 +89,13 @@
 #       and with the list set as the realm's policy, Keycloak loads it at
 #       the false-positive probability keycloak.conf sets, 1e-9, refuses a
 #       listed password and accepts an unlisted one (F-1145-40)
+#   The pool after PostgreSQL's crash recovery (geekdojo/geekdojo-brain#1156):
+#   42  one of Keycloak's database backends killed, so PostgreSQL ends every
+#       backend and reinitialises while both units keep their MainPID: with
+#       quarkus.properties' validate-on-borrow line removed, the first 8
+#       concurrent user searches after recovery hit a dead connection (the
+#       control, TC-1156-05); with the shipped file, 24 of 24 answer 200
+#       (TC-1156-06)
 #
 # TEST HARNESS, not from the image, and labelled where it is done:
 #   * the keycloak (991) and postgres (992) users, which mkusers creates on the
@@ -116,7 +123,12 @@
 #     drop-in RASPUTIN_KCHOOK_CURL for one start, which copies its own argv
 #     from /proc and execs /usr/bin/curl), and scenario 25's bad setting;
 #   * `mount --make-rshared /`, which a booted image gets from systemd's
-#     mount-setup and a container does not.
+#     mount-setup and a container does not;
+#   * scenario 42's drop-in KC_DB_POOL_INITIAL_SIZE=8 and KC_DB_POOL_MIN_SIZE=8,
+#     so all 8 pooled connections exist before the kill, and its
+#     quarkus.properties line background-validation-interval=0, so Agroal's
+#     2-minute sweep cannot heal the pool inside the window; the kill of one
+#     backend, standing in for a backend crash.
 #
 # NOT COVERED: sign-in flows under
 # the sandbox (the bench's TC-973-30 and TC-973-31, IDT-05), Buildroot's own
@@ -165,7 +177,8 @@ for f in "$SYSD/$KC" "$SYSD/$DB" "$OVERLAY/$HOOK_REL" "$OVERLAY/etc/rasputin/ide
 	"$OVERLAY/$ID_REL/identity-stage-import.sh" "$OVERLAY/$ID_REL/rasputin-keycloak-recover-admin.sh" \
 	"$OVERLAY/$ID_REL/kcdata-stage.sh" "$OVERLAY/$ID_REL/identity-stage-denylist.sh" \
 	"$OVERLAY/usr/lib/tmpfiles.d/rasputin.conf" "$OVERLAY/usr/lib/rasputin/atrest/inventory" \
-	"$OVERLAY/usr/lib/rasputin/atrest/rasputin-atrest-audit.sh" "$KCPKG/keycloak.mk" "$KCPKG/keycloak.hash" \
+	"$OVERLAY/usr/lib/rasputin/atrest/rasputin-atrest-audit.sh" "$OVERLAY/usr/lib/keycloak/conf/quarkus.properties" \
+	"$KCPKG/keycloak.mk" "$KCPKG/keycloak.hash" \
 	"$JREPKG/temurin-jre.mk" "$JREPKG/temurin-jre.hash"; do
 	[ -f "$f" ] || { echo "FAILED: the file $f is missing."; exit 1; }
 done
@@ -336,6 +349,10 @@ systemctl daemon-reload
 echo "kc.sh build with api $API_VERSION's keycloak-build.conf (Keycloak $KC_VERSION)"
 inside "JAVA_HOME=/usr/lib/temurin-jre /usr/lib/keycloak/bin/kc.sh --config-file=/harness/keycloak-build.conf build >/tmp/kc-build.log 2>&1" \
 	|| { inside 'tail -20 /tmp/kc-build.log'; echo "FAILED: kc.sh build failed on the api's build options."; exit 1; }
+# The overlay's quarkus.properties, verbatim, after the build: Buildroot copies
+# the overlay after keycloak.mk's kc.sh build (geekdojo/geekdojo-brain#1156).
+QKREL=usr/lib/keycloak/conf/quarkus.properties
+inside "install -m 0644 /overlay/$QKREL /$QKREL" || { echo "FAILED: could not install quarkus.properties into the container."; exit 1; }
 
 # put_* — the credential sources, written as their writers would.
 put_role() { inside "touch $V/role.controlplane"; }
@@ -397,10 +414,10 @@ echo
 echo "28. enabled by post-build.sh's links, the shipped configs, the api's sequence (TC-974-13, TC-974-14, F-973-12)"
 { put_role && put_ca && put_mesh && put_leaves && put_confs; } || { echo "FAILED: the credential sources and the configs could not be written."; exit 1; }
 # Copied out and compared on this side: the harness image has no cmp.
-for f in keycloak.conf postgresql.conf pg_hba.conf; do
-	docker cp "$CID:/etc/rasputin/identity/$f" "$SCRATCH/installed-$f" >/dev/null 2>&1
-	check "TC-974-13 the installed $f is byte-identical to the overlay's (cmp)" \
-		"$(yes_if cmp -s "$OVERLAY/etc/rasputin/identity/$f" "$SCRATCH/installed-$f")"
+for f in etc/rasputin/identity/keycloak.conf etc/rasputin/identity/postgresql.conf etc/rasputin/identity/pg_hba.conf "$QKREL"; do
+	docker cp "$CID:/$f" "$SCRATCH/installed-${f##*/}" >/dev/null 2>&1
+	check "TC-974-13 TC-1156-04 the installed ${f##*/} is byte-identical to the overlay's (cmp)" \
+		"$(yes_if cmp -s "$OVERLAY/$f" "$SCRATCH/installed-${f##*/}")"
 done
 # post-build.sh's own two link lines, run in the container with TARGET_DIR=/.
 LINKS=$(grep -v '^[[:space:]]*#' "$ROOT/board/rasputin/common/post-build.sh" | grep -E 'multi-user\.target\.wants/keycloak(-db)?\.service"$')
@@ -743,8 +760,9 @@ STAGED=$V/keycloak/data/import/realm-baseline.json
 BASELINE=/usr/share/rasputin/identity/realm-baseline.json
 # psql_kc SQL — SQL as keycloak over mutual TLS with the db-client leaf, as
 # Keycloak connects. SQL holds no double quote and no $.
+PSQL_KC="psql 'host=127.0.0.1 port=5432 dbname=keycloak user=keycloak sslmode=verify-full sslrootcert=$V/trust/identity-ca.pem sslcert=$V/tls/identity-db-client/leaf.pem sslkey=$V/tls/identity-db-client/leaf.key' -Atc"
 psql_kc() {
-	inside "psql 'host=127.0.0.1 port=5432 dbname=keycloak user=keycloak sslmode=verify-full sslrootcert=$V/trust/identity-ca.pem sslcert=$V/tls/identity-db-client/leaf.pem sslkey=$V/tls/identity-db-client/leaf.key' -Atc \"$1\" 2>&1"
+	inside "$PSQL_KC \"$1\" 2>&1"
 }
 realm_id() { psql_kc "SELECT id FROM realm WHERE name = 'rasputin'"; }
 realm_count() { psql_kc "SELECT count(*) FROM realm WHERE name = 'rasputin'"; }
@@ -1131,9 +1149,14 @@ check "TC-1145-13 the journal holds the hook's <6> staged line" \
 # and Keycloak's own load line read from the journal.
 # admin_call METHOD PATH BODY — over mutual TLS with that client's token on
 # stdin; prints the HTTP status.
-_t=$(printf 'grant_type=client_credentials&client_id=rasputin-recover-tc40b&client_secret=%s' "$S40B" \
-	| docker exec -i "$CID" sh -c "curl -sS $TLSARGS --data-binary @- -H 'Content-Type: application/x-www-form-urlencoded' https://127.0.0.1:8543/realms/master/protocol/openid-connect/token")
-TOK41=$(printf '%s\n' "$_t" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+# tc40b_token — a client_credentials token in realm master for scenario 40's
+# recovery client, its secret on curl's stdin; prints the token.
+tc40b_token() {
+	printf 'grant_type=client_credentials&client_id=rasputin-recover-tc40b&client_secret=%s' "$S40B" \
+		| docker exec -i "$CID" sh -c "curl -sS $TLSARGS --data-binary @- -H 'Content-Type: application/x-www-form-urlencoded' https://127.0.0.1:8543/realms/master/protocol/openid-connect/token" \
+		| sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'
+}
+TOK41=$(tc40b_token)
 admin_call() {
 	printf 'Authorization: Bearer %s\n' "$TOK41" | docker exec -i "$CID" sh -c \
 		"curl -sS $TLSARGS -o /dev/null -w '%{http_code}' -X $1 -H @- -H 'Content-Type: application/json' --data-binary '$3' https://127.0.0.1:8543/admin/realms/rasputin$2"
@@ -1156,6 +1179,110 @@ check "TC-1145-13 with no list shipped the journal holds the hook's <6> line" \
 	"$(inside "journalctl --after-cursor='$c' -u $KC -o cat --no-pager | grep identity-stage-denylist")"
 check "TC-1145-13 with no list shipped the earlier copy is kept" "$(yes_if [ "$(inside "sha256sum <$DENYDIR/$DENYLIST")" = "$before" ])"
 reset
+
+echo
+echo "42. a pool emptied by PostgreSQL's crash recovery (TC-1156-05, TC-1156-06)"
+QKLINE=quarkus.datasource.jdbc.validate-on-borrow=true
+AUTH42=/run/tc42-auth
+# A user search always reaches the database (UserCacheSession hands it to the
+# JPA store), so each request borrows a pooled connection.
+SEARCH42='https://127.0.0.1:8543/admin/realms/rasputin/users?search=f1145&briefRepresentation=true'
+JDBC_SQL="FROM pg_stat_activity WHERE application_name = 'PostgreSQL JDBC Driver'"
+# TEST HARNESS: all 8 of the pool's connections (db-pool-max-size) exist from
+# the start and are kept, so the kill below leaves every one of them dead.
+inside "printf '[Service]\nEnvironment=KC_DB_POOL_INITIAL_SIZE=8\nEnvironment=KC_DB_POOL_MIN_SIZE=8\n' >/etc/systemd/system/$KC.d/harness-pool.conf && systemctl daemon-reload"
+# qk_install with|without — the overlay's quarkus.properties with its
+# validate-on-borrow line kept or removed, and the TEST HARNESS line that
+# turns Agroal's background validation off, so only a borrow can find a dead
+# connection.
+qk_install() {
+	_keep='cat'
+	[ "$1" = without ] && _keep="grep -vxF $QKLINE"
+	inside "{ $_keep </overlay/$QKREL; printf '# TEST HARNESS (scenario 42)\nquarkus.datasource.jdbc.background-validation-interval=0\n'; } >/$QKREL.new && chmod 0644 /$QKREL.new && mv /$QKREL.new /$QKREL"
+}
+# auth42 — a fresh tc40b token, written as a curl header file the 8 concurrent
+# curls read (0600 root, on /run), so it is on no argv.
+auth42() {
+	_tok=$(tc40b_token)
+	[ -n "$_tok" ] || return 1
+	printf 'Authorization: Bearer %s\n' "$_tok" | docker exec -i "$CID" sh -c "umask 077 && cat >$AUTH42"
+}
+# burst — 8 user searches at once, the pool's maximum: one after another, the
+# pool lends the same connection each time and never reaches a dead one.
+# Prints their 8 HTTP statuses, space-separated (000: no answer).
+burst() {
+	inside "rm -f /tmp/tc42-*.code
+		for i in 1 2 3 4 5 6 7 8; do curl -sS $TLSARGS -o /dev/null -w '%{http_code}' -H @$AUTH42 '$SEARCH42' >/tmp/tc42-\$i.code 2>/dev/null & done
+		wait; for i in 1 2 3 4 5 6 7 8; do cat /tmp/tc42-\$i.code; echo; done" | tr '\n' ' ' | sed 's/ $//'
+}
+n200() { printf '%s\n' "$1" | tr ' ' '\n' | grep -cx 200; }
+unit_facts() { echo "$DB MainPID=$(show $DB MainPID) NRestarts=$(show $DB NRestarts), $KC MainPID=$(show $KC MainPID) NRestarts=$(show $KC NRestarts)"; }
+# crash42 TC LABEL with|without — Keycloak started on quarkus.properties with
+# or without the line; the token fetched and 8 searches run; 8 JDBC backends
+# counted; one of them killed, so PostgreSQL's postmaster ends every backend
+# and reinitialises; its own recovery lines waited on after the kill's
+# cursor, then a psql success; then round 1, the first requests after
+# recovery. Sets C42 (the kill's cursor) and R1 (round 1's statuses).
+crash42() {
+	C42='' R1=''
+	reset
+	qk_install "$3"
+	_n=$(inside "grep -cxF $QKLINE /$QKREL")
+	_want=1; [ "$3" = without ] && _want=0
+	check "$1 $2: given, the installed quarkus.properties holds the validate-on-borrow line $_want time(s) (got $_n)" "$(yes_if [ "$_n" = "$_want" ])"
+	kc_up "$1 $2"
+	auth42 || { check "$1 $2: scenario 40's client gets a token" 1; return 1; }
+	_pre=$(burst)
+	check "$1 $2: before the kill, 8 concurrent searches answer 200 (got $_pre)" "$(yes_if [ "$(n200 "$_pre")" = 8 ])"
+	wait_for "Keycloak holds 8 PostgreSQL JDBC Driver backends" "[ \"\$($PSQL_KC \"SELECT count(*) $JDBC_SQL\")\" = 8 ]" \
+		|| { check "$1 $2: 8 PostgreSQL JDBC Driver backends before the kill" 1 "$(psql_kc "SELECT count(*) $JDBC_SQL")"; return 1; }
+	_n=$(psql_kc "SELECT count(*) $JDBC_SQL")
+	check "$1 $2: before the kill, Keycloak holds 8 PostgreSQL JDBC Driver backends (got $_n)" "$(yes_if [ "$_n" = 8 ])"
+	_before=$(unit_facts)
+	_bpid=$(psql_kc "SELECT pid $JDBC_SQL ORDER BY pid LIMIT 1")
+	_ppid=$(inside "awk '/^PPid:/ { print \$2 }' /proc/$_bpid/status")
+	check "$1 $2: the backend to kill, pid $_bpid, is a child of the postmaster, $DB's MainPID (its parent: $_ppid)" \
+		"$({ [ -n "$_bpid" ] && [ "$_ppid" = "$(show $DB MainPID)" ]; } && echo 0 || echo 1)"
+	C42=$(cursor)
+	inside "kill -KILL $_bpid"
+	wait_for "$DB's journal after the kill says 'all server processes terminated; reinitializing', then 'database system is ready to accept connections'" \
+		"journalctl --after-cursor='$C42' -u $DB -o cat --no-pager | awk '/all server processes terminated; reinitializing/ { r = 1 } r && /database system is ready to accept connections/ { f = 1 } END { exit !f }'" \
+		|| check "$1 $2: PostgreSQL logged its crash recovery and readiness" 1 "$(inside "journalctl --after-cursor='$C42' -u $DB -o cat --no-pager")"
+	wait_for "a fresh psql as keycloak succeeds" "[ \"\$($PSQL_KC 'SELECT 1')\" = 1 ]" \
+		|| check "$1 $2: a fresh psql as keycloak succeeds after recovery" 1 "$(psql_kc 'SELECT 1')"
+	R1=$(burst)
+	echo "    round 1: $R1"
+	_after=$(unit_facts)
+	echo "    before the kill: $_before"
+	echo "    after round 1:   $_after"
+	check "$1 $2: both units keep their MainPID and NRestarts across the crash recovery" "$(yes_if [ "$_before" = "$_after" ])" \
+		"before: $_before | after: $_after"
+}
+
+# Arm A, the control: without the line the method reaches dead connections.
+crash42 TC-1156-05 "(control, no validate-on-borrow)" without
+check "TC-1156-05 round 1 has at least one non-200 (got $R1)" "$(yes_if [ "$(n200 "$R1")" -lt 8 ])"
+check "TC-1156-05 round 1 has no 401, so no failure is the token's (got $R1)" "$(yes_if absent 401 "$R1")"
+DBERR="PSQLException|JDBCConnectionException|I/O error occurred while sending to the backend|This connection has been closed"
+wait_for "Keycloak's journal after the kill holds a database connection error" \
+	"journalctl --after-cursor='$C42' -u $KC -o cat --no-pager | grep -qE '$DBERR'"
+err=$(inside "journalctl --after-cursor='$C42' -u $KC -o cat --no-pager | grep -E '$DBERR' | head -3")
+printf '%s\n' "$err" | sed 's/^/    /'
+check "TC-1156-05 Keycloak's journal after the kill holds a database connection error on a dead pooled connection" "$(yes_if [ -n "$err" ])"
+
+# Arm B, the fix: the shipped file.
+crash42 TC-1156-06 "(the shipped quarkus.properties)" with
+auth42 || check "TC-1156-06 a fresh token after round 1" 1
+R2=$(burst)
+R3=$(burst)
+echo "    round 2: $R2"
+echo "    round 3: $R3"
+check "TC-1156-06 24 of 24 searches after crash recovery answer 200 (rounds: $(n200 "$R1")/$(n200 "$R2")/$(n200 "$R3"))" \
+	"$(yes_if [ "$(n200 "$R1") $(n200 "$R2") $(n200 "$R3")" = "8 8 8" ])" "round 1: $R1 | round 2: $R2 | round 3: $R3"
+uncaught=$(inside "journalctl --after-cursor='$C42' -u $KC -o cat --no-pager | grep 'Uncaught server error'" || true)
+check "TC-1156-06 Keycloak's journal after the kill has no 'Uncaught server error' line" "$(yes_if [ -z "$uncaught" ])" "$uncaught"
+reset
+inside "rm -f $AUTH42 /tmp/tc42-*.code /etc/systemd/system/$KC.d/harness-pool.conf && install -m 0644 /overlay/$QKREL /$QKREL && systemctl daemon-reload"
 
 echo
 if [ "$fails" -eq 0 ]; then
