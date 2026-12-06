@@ -1,0 +1,510 @@
+<h2>Known PostgreSQL Security Vulnerabilities</h2>
+
+<p>
+  The PostgreSQL Global Development Group believes that accuracy, completeness
+  and availability of security information is essential for our users. We choose
+  to pool all information on this one page, allowing easy searching for security
+  vulnerabilities over a range of criteria.  This includes:
+</p>
+
+<ul>
+  <li>Which major versions a security vulnerability is present in</li>
+  <li>Which minor version update releases a security vulnerability is fixed in</li>
+  <li>Whether an exploit requires a valid login</li>
+  <li>CVSS score</li>
+</ul>
+
+<p>
+  You can find more detailed information about a security vulnerability by
+  clicking on the links in the table below.
+</p>
+
+<h3>
+  Known PostgreSQL Security Vulnerabilities in
+  Supported Versions
+</h3>
+
+
+
+<p>
+  You can filter the view of patches to show just patches for version:<br />
+  
+    <a href="/support/security/19/">19</a> -
+  
+    <a href="/support/security/18/">18</a> -
+  
+    <a href="/support/security/17/">17</a> -
+  
+    <a href="/support/security/16/">16</a> -
+  
+    <a href="/support/security/15/">15</a>
+  
+  - <a href="/support/security/">all</a>
+</p>
+
+<table class="table table-striped">
+  <thead>
+    <tr>
+      <th>Reference</th>
+      <th>Affected</th>
+      <th>Fixed</th>
+      <th><a href="#comp">Component</a> & CVSS v3 Base Score</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-120154/">CVE-2026-120154</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.7, 17.12, 16.16, 15.20</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N">4.3</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N</span>
+    </td>
+        <td>PostgreSQL INSERT ... ON CONFLICT can read rows despite row security policies<br/><br/><a href="/support/security/CVE-2026-120154/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-120153/">CVE-2026-120153</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.7, 17.12, 16.16, 15.20</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H">7.2</a><br/><span class="cvssvector">AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL extension-script substitutions allow SQL injection through object names<br/><br/><a href="/support/security/CVE-2026-120153/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-120152/">CVE-2026-120152</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16</td>
+        <td>18.7, 17.12, 16.16</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N">4.3</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N</span>
+    </td>
+        <td>PostgreSQL pg_show_all_settings() use-after-free discloses memory<br/><br/><a href="/support/security/CVE-2026-120152/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-120144/">CVE-2026-120144</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18</td>
+        <td>18.7</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL type-cache invalidation gap executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-120144/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-120142/">CVE-2026-120142</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18, 17</td>
+        <td>18.7, 17.12</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL dropped-column type confusion executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-120142/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-116333/">CVE-2026-116333</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18, 17</td>
+        <td>18.7, 17.12</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N">6.5</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</span>
+    </td>
+        <td>PostgreSQL parallel B-tree array scan reads beyond array bounds<br/><br/><a href="/support/security/CVE-2026-116333/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-116329/">CVE-2026-116329</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18</td>
+        <td>18.7</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL statistics import type confusion executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-116329/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-116328/">CVE-2026-116328</a></span><br/>
+          <a href="/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16</td>
+        <td>18.7, 17.12, 16.16</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL generation memory context integer wraparound executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-116328/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-19385/">CVE-2026-19385</a></span><br/>
+          <a href="/about/news/postgresql-186-1711-1615-1519-1424-and-19-beta-3-released-3365/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.6, 17.11, 16.15, 15.19</td>
+        <td>client<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL pg_dump heap buffer overflow executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-19385/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-18408/">CVE-2026-18408</a></span><br/>
+          <a href="/about/news/postgresql-186-1711-1615-1519-1424-and-19-beta-3-released-3365/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.6, 17.11, 16.15, 15.19</td>
+        <td>client<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL psql \unrestrict lets superuser of pg_dump origin server execute arbitrary code in psql client<br/><br/><a href="/support/security/CVE-2026-18408/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-16238/">CVE-2026-16238</a></span><br/>
+          <a href="/about/news/postgresql-186-1711-1615-1519-1424-and-19-beta-3-released-3365/">Announcement</a><br/>
+        </td>
+        <td>18</td>
+        <td>18.6</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL type confusion in pg_restore_attribute_stats() executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-16238/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-14681/">CVE-2026-14681</a></span><br/>
+          <a href="/about/news/postgresql-186-1711-1615-1519-1424-and-19-beta-3-released-3365/">Announcement</a><br/>
+        </td>
+        <td>18, 17</td>
+        <td>18.6, 17.11</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N">4.2</a><br/><span class="cvssvector">AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N</span>
+    </td>
+        <td>PostgreSQL improper enforcement of GSSAPI encryption when coupled with SSL<br/><br/><a href="/support/security/CVE-2026-14681/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-14676/">CVE-2026-14676</a></span><br/>
+          <a href="/about/news/postgresql-186-1711-1615-1519-1424-and-19-beta-3-released-3365/">Announcement</a><br/>
+        </td>
+        <td>18</td>
+        <td>18.6</td>
+        <td>contrib module<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL pg_stat_statements heap buffer overflow executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-14676/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-14673/">CVE-2026-14673</a></span><br/>
+          <a href="/about/news/postgresql-186-1711-1615-1519-1424-and-19-beta-3-released-3365/">Announcement</a><br/>
+        </td>
+        <td>18, 16, 15</td>
+        <td>18.6, 16.15, 15.19</td>
+        <td>contrib module<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:H/UI:N/S:U/C:L/I:L/A:N">3.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:H/UI:N/S:U/C:L/I:L/A:N</span>
+    </td>
+        <td>PostgreSQL amcheck does not clear untrusted search path<br/><br/><a href="/support/security/CVE-2026-14673/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-14672/">CVE-2026-14672</a></span><br/>
+          <a href="/about/news/postgresql-186-1711-1615-1519-1424-and-19-beta-3-released-3365/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16</td>
+        <td>18.6, 17.11, 16.15</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N">5.3</a><br/><span class="cvssvector">AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N</span>
+    </td>
+        <td>PostgreSQL observable response discrepancy with non-default scram_iterations provides user existence oracle<br/><br/><a href="/support/security/CVE-2026-14672/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-6638/">CVE-2026-6638</a></span><br/>
+          <a href="/about/news/postgresql-184-1710-1614-1518-and-1423-released-3297/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16</td>
+        <td>18.4, 17.10, 16.14</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N">3.7</a><br/><span class="cvssvector">AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N</span>
+    </td>
+        <td>PostgreSQL REFRESH PUBLICATION allows SQL injection via table name<br/><br/><a href="/support/security/CVE-2026-6638/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-6637/">CVE-2026-6637</a></span><br/>
+          <a href="/about/news/postgresql-184-1710-1614-1518-and-1423-released-3297/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.4, 17.10, 16.14, 15.18</td>
+        <td>contrib module<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL refint allows stack buffer overflow and SQL injection<br/><br/><a href="/support/security/CVE-2026-6637/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-6575/">CVE-2026-6575</a></span><br/>
+          <a href="/about/news/postgresql-184-1710-1614-1518-and-1423-released-3297/">Announcement</a><br/>
+        </td>
+        <td>18</td>
+        <td>18.4</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N">4.3</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N</span>
+    </td>
+        <td>PostgreSQL pg_restore_attribute_stats accepts values that cause query planning to read past end of stats array<br/><br/><a href="/support/security/CVE-2026-6575/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-6479/">CVE-2026-6479</a></span><br/>
+          <a href="/about/news/postgresql-184-1710-1614-1518-and-1423-released-3297/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.4, 17.10, 16.14, 15.18</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H">7.5</a><br/><span class="cvssvector">AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H</span>
+    </td>
+        <td>PostgreSQL SSL/GSS init causes denial of service, via uncontrolled recursion<br/><br/><a href="/support/security/CVE-2026-6479/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-6476/">CVE-2026-6476</a></span><br/>
+          <a href="/about/news/postgresql-184-1710-1614-1518-and-1423-released-3297/">Announcement</a><br/>
+        </td>
+        <td>18, 17</td>
+        <td>18.4, 17.10</td>
+        <td>client<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H">7.2</a><br/><span class="cvssvector">AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL pg_createsubscriber allows SQL injection via subscription name<br/><br/><a href="/support/security/CVE-2026-6476/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-2007/">CVE-2026-2007</a></span><br/>
+          <a href="/about/news/postgresql-182-178-1612-1516-and-1421-released-3235/">Announcement</a><br/>
+        </td>
+        <td>18</td>
+        <td>18.2</td>
+        <td>contrib module<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:H">8.2</a><br/><span class="cvssvector">AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:H</span>
+    </td>
+        <td>PostgreSQL pg_trgm heap buffer overflow writes pattern onto server memory<br/><br/><a href="/support/security/CVE-2026-2007/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-2006/">CVE-2026-2006</a></span><br/>
+          <a href="/about/news/postgresql-182-178-1612-1516-and-1421-released-3235/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.2, 17.8, 16.12, 15.16</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL missing validation of multibyte character length executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-2006/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2026-2005/">CVE-2026-2005</a></span><br/>
+          <a href="/about/news/postgresql-182-178-1612-1516-and-1421-released-3235/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.2, 17.8, 16.12, 15.16</td>
+        <td>contrib module<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>PostgreSQL pgcrypto heap buffer overflow executes arbitrary code<br/><br/><a href="/support/security/CVE-2026-2005/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2025-12818/">CVE-2025-12818</a></span><br/>
+          <a href="/about/news/postgresql-181-177-1611-1515-1420-and-1323-released-3171/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.1, 17.7, 16.11, 15.15</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H">5.9</a><br/><span class="cvssvector">AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H</span>
+    </td>
+        <td>PostgreSQL libpq undersizes allocations, via integer wraparound<br/><br/><a href="/support/security/CVE-2025-12818/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2025-12817/">CVE-2025-12817</a></span><br/>
+          <a href="/about/news/postgresql-181-177-1611-1515-1420-and-1323-released-3171/">Announcement</a><br/>
+        </td>
+        <td>18, 17, 16, 15</td>
+        <td>18.1, 17.7, 16.11, 15.15</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:N/A:L">3.1</a><br/><span class="cvssvector">AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:N/A:L</span>
+    </td>
+        <td>PostgreSQL CREATE STATISTICS does not check for schema CREATE privilege<br/><br/><a href="/support/security/CVE-2025-12817/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2023-5870/">CVE-2023-5870</a></span><br/>
+          <a href="/about/news/postgresql-161-155-1410-1313-1217-and-1122-released-2749/">Announcement</a><br/>
+        </td>
+        <td>16, 15</td>
+        <td>16.1, 15.5</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:H/PR:H/UI:N/S:U/C:N/I:N/A:L">2.2</a><br/><span class="cvssvector">AV:N/AC:H/PR:H/UI:N/S:U/C:N/I:N/A:L</span>
+    </td>
+        <td>Role &quot;pg_signal_backend&quot; can signal certain superuser processes<br/><br/><a href="/support/security/CVE-2023-5870/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2023-5869/">CVE-2023-5869</a></span><br/>
+          <a href="/about/news/postgresql-161-155-1410-1313-1217-and-1122-released-2749/">Announcement</a><br/>
+        </td>
+        <td>16, 15</td>
+        <td>16.1, 15.5</td>
+        <td>core server<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H">8.8</a><br/><span class="cvssvector">AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</span>
+    </td>
+        <td>Buffer overrun from integer overflow in array modification<br/><br/><a href="/support/security/CVE-2023-5869/">more details</a></td>
+      </tr>
+    
+      <tr>
+        <td>
+          <span class="nobr"><a href="/support/security/CVE-2022-41862/">CVE-2022-41862</a></span><br/>
+          <a href="/about/news/postgresql-152-147-1310-1214-and-1119-released-2592/">Announcement</a><br/>
+        </td>
+        <td>15</td>
+        <td>15.2</td>
+        <td>client<br/>
+          <a href="https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N">3.7</a><br/><span class="cvssvector">AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N</span>
+    </td>
+        <td>Client memory disclosure when connecting, with Kerberos, to modified server<br/><br/><a href="/support/security/CVE-2022-41862/">more details</a></td>
+      </tr>
+    
+  </tbody>
+</table>
+
+<h3>Unsupported versions</h3>
+
+<p>
+  You can also view archived security patches for unsupported versions. Note that no further
+  security patches are made available for these versions as they are end of life.<br/>
+  
+    <a href="/support/security/14/">14</a> -
+  
+    <a href="/support/security/13/">13</a> -
+  
+    <a href="/support/security/12/">12</a> -
+  
+    <a href="/support/security/11/">11</a> -
+  
+    <a href="/support/security/10/">10</a> -
+  
+    <a href="/support/security/9.6/">9.6</a> -
+  
+    <a href="/support/security/9.5/">9.5</a> -
+  
+    <a href="/support/security/9.4/">9.4</a> -
+  
+    <a href="/support/security/9.3/">9.3</a> -
+  
+    <a href="/support/security/9.2/">9.2</a> -
+  
+    <a href="/support/security/9.1/">9.1</a> -
+  
+    <a href="/support/security/9.0/">9.0</a> -
+  
+    <a href="/support/security/8.4/">8.4</a> -
+  
+    <a href="/support/security/8.3/">8.3</a> -
+  
+    <a href="/support/security/8.2/">8.2</a> -
+  
+    <a href="/support/security/8.1/">8.1</a> -
+  
+    <a href="/support/security/8.0/">8.0</a> -
+  
+    <a href="/support/security/7.4/">7.4</a> -
+  
+    <a href="/support/security/7.3/">7.3</a>
+  
+</p>
+
+<h3 id="comp">Components</h3>
+
+<p>
+  The following component references are used in the above table:
+</p>
+
+<table class="table table-striped">
+  <thead>
+    <tr>
+      <th>Component</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+      <tr>
+       <td>core server</td>
+       <td>This vulnerability exists in the core server product.</td>
+      </tr>
+
+      <tr>
+       <td>client</td>
+       <td>This vulnerability exists in a client library or client application only.</td>
+      </tr>
+
+      <tr>
+       <td>contrib module</td>
+       <td>This vulnerability exists in a contrib module. Contrib modules are not installed by default when PostgreSQL is installed from source. They may be installed by binary packages.</td>
+      </tr>
+
+      <tr>
+       <td>client contrib module</td>
+       <td>This vulnerability exists in a contrib module used on the client only.</td>
+      </tr>
+
+      <tr>
+       <td>packaging</td>
+       <td>This vulnerability exists in PostgreSQL binary packaging, e.g. an installer or RPM.</td>
+      </tr>
+  </tbody>
+</table>
+

@@ -609,6 +609,18 @@ jobs:
       # Python; nothing here touches the network.
       - name: OpenBao watch tests
         run: python3 -I test/openbao-watch-test.py
+      # cve-watch's identity-service watch (geekdojo/geekdojo-brain#1013):
+      # Keycloak's advisories and release-note security sections, Temurin's
+      # releases, the OpenJDK advisories' JDK risk matrix and PostgreSQL's
+      # security table, the advisory fold, the baseline, the render, every
+      # refusal and the shared module's coverage, against excerpts of the
+      # upstreams' real responses. Then the workflow's handling of a failed
+      # watch step: it still opens the issue, and the run stays red. CI-side;
+      # nothing here touches the network.
+      - name: Identity watch tests
+        run: python3 -I test/keycloak-watch-test.py
+      - name: CVE watch failed-step tests
+        run: sh test/cve-watch-decide-test.sh
       # release.yml's source-bundle job (geekdojo/geekdojo-brain#970): the
       # legal-info check (GPL-family sources saved, unknown licences, the JRE's
       # JDK source) and the baked-image check (reviewed entries, the dpkg
