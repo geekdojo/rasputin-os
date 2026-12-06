@@ -125,9 +125,25 @@
 #      first password among them) and the CA live only in $WORK/operator,
 #      which the EXIT trap removes, and the console logs (the run's
 #      artifacts) are scanned for every needle at the end.
-#      From an identity base there is no pre-update operator, so boot 1
-#      prints one ::notice:: naming the base, and none of the operator steps
-#      above or in boot 3 run; every other assertion decides the leg.
+#      From an identity base (CF-3, geekdojo/geekdojo-brain#1152), on amd64:
+#      in boot 1, after realm rasputin answers, the harness makes the
+#      operator through the base's console (test/lib/smoke-signin.sh
+#      ss_operator_make): the door showing its registration form,
+#      create-account as administrator, its password and recovery codes
+#      saved, and a passkey at sso-updsmoke.local. In boot 2, after the
+#      realm wait and before the store leg, the operator signs in
+#      (ss_operator_signin): sign-in ready (firstRun:false ready:true), the
+#      door, a passkey sign-in as administrator at sso-updsmoke.local, and a
+#      password and recovery code sign-in as administrator. A failed wait or
+#      step at any of these points fails the run. TC-01's record of boot
+#      2's GET /api/auth/status, above, runs too, and again across boot 3
+#      (into $WORK/status-boot3.log, from before boot 3's QEMU until just
+#      before its power-off), and each fails the run on any firstRun:true,
+#      however brief. None of the old base's other steps
+#      above run. On arm64 the identity service is masked (below), so
+#      boot 1 prints one ::notice:: naming the base, the 2026-11-08 ruling
+#      and IDT-16 on the bench (geekdojo/geekdojo-brain#1018), no operator
+#      step runs, and every other assertion decides the leg.
 #      UPDATE_SMOKE_FIXTURE=operator-gone (TEST-ONLY; CI never sets it, and it
 #      prints a FIXTURE: line) moves the api's rasputin.db aside in boot 2
 #      after the realm wait, to show the refusal path. The fresh database
@@ -147,7 +163,12 @@
 #      base, on both arches (issue TC-03): the pre-update operator signs in
 #      on the old slot (legacy-sign-in, /api/auth/me naming it),
 #      /api/auth/status says hasUsers:true, and /api/restore/candidates
-#      answers 409, so first run stays closed after the rollback.
+#      answers 409, so first run stays closed after the rollback. From an
+#      identity base, on amd64 (CF-3): the api and realm waits hold on the
+#      old slot, and the operator boot 1 made signs in again by passkey and
+#      by password and recovery code, each as administrator; the client
+#      answers whichever recovery code the page asks for. The operator's
+#      needles are scanned for whenever the client saved any.
 #
 # THE BASE'S STORE STATE. What boot 2's seal-key and store-init decide follows
 # from what is on the persistent partition the base left: a base from before
@@ -192,6 +213,8 @@ KID="$HERE/../scripts/kernel-id.sh"
 . "$HERE/lib/identity-ready.sh"
 # The sign-in through the console and the move's facts (#993, #1012).
 . "$HERE/lib/smoke-signin.sh"
+# The operator's glue at each boot, the CF-3 leg's included (#1152).
+. "$HERE/lib/update-cf3.sh"
 
 case "$ARCH" in amd64|arm64) ;; *) echo "::error::unknown arch '$ARCH'"; exit 2 ;; esac
 for f in "$OLD_IMG" "$BUNDLE" "$NEW_IMG"; do
@@ -229,11 +252,14 @@ SIGNIN="$HERE/lib/signin.py"
 # The console's own name and its home and app doors (cluster id updsmoke,
 # the seed's), each sent to the HTTPS hostfwd.
 CONSOLE_HOST=updsmoke.local
+# shellcheck disable=SC2034 # read by test/lib/update-cf3.sh (operator_env)
 APP_HOST=signin.updsmoke.internal
-# Issue TC-01's record of boot 2's GET /api/auth/status (#1012): one line per
-# read, from before boot 2's QEMU starts; the stop file ends it.
+# Issue TC-01's record of a boot's GET /api/auth/status (#1012): one line per
+# read, from before the boot's QEMU starts; its stop file ends it.
+# status_record_start (test/lib/update-cf3.sh) sets STATUS_LOG and
+# STATUS_STOP for the boot it records; this is boot 2's, which the move's
+# status_probe also appends to.
 STATUS_LOG="$WORK/status-boot2.log"
-STATUS_STOP="$WORK/status-boot2.stop"
 SR_PID=""
 
 rm -rf "$WORK"
@@ -421,18 +447,6 @@ status_fetch() {
 	curl -s --connect-to "${CONSOLE_HOST}:443:127.0.0.1:${HTTPS_PORT}" --cacert "$WORK/operator/mesh-ca.pem" \
 		--max-time 2 -o "$1" -w '%{http_code}' "https://${CONSOLE_HOST}/api/auth/status" 2>/dev/null || true
 }
-# status_record_end — stop TC-01's poller and print its verdict.
-status_record_end() {
-	[ -n "$SR_PID" ] || return 0
-	: >"$STATUS_STOP"
-	wait "$SR_PID" 2>/dev/null
-	SR_PID=""
-	if _sv=$(ss_status_verdict "$STATUS_LOG"); then
-		pass "boot 2: TC-01 first run stayed closed from the first answer ($_sv; record $STATUS_LOG)"
-	else
-		fail "boot 2: TC-01 first run was not shown closed from the first answer: $(printf '%s' "$_sv" | tr '\n' ' ')(record $STATUS_LOG)"
-	fi
-}
 # The move's probes and ALIVEs (#1012).
 status_probe() { ss_status_probe status_fetch "$STATUS_LOG"; }
 move_probe() { ss_move_probe ssh_guest; }
@@ -460,9 +474,7 @@ needle_count() { _nc=$(grep -c . "$WORK/operator/needles" 2>/dev/null); echo "${
 # the caller reports it as one fail.
 move_sequence() {
 	SG_FAIL=""
-	SS_SIGNIN="$SIGNIN" SS_STATE="$WORK/operator" SS_DOORS="$WORK/doors.json" SS_CA="$WORK/operator/mesh-ca.pem"
-	SS_CONNECT="127.0.0.1:${HTTPS_PORT}" SS_LABEL="$OPERATOR"
-	ss_doors_file "$CONSOLE_HOST" "$APP_HOST" "$SS_DOORS"
+	operator_env || return
 	ss_wait "sign-in ready after the update (GET /api/auth/status ready:true)" "$DOOR_TRIES" 2 status_probe qemu_alive \
 		|| { sg_fail "sign-in never became ready"; return; }
 	# The move is due only once converge has applied the realm (cp
@@ -586,18 +598,15 @@ if api_https_wait; then
 	BASE_CEREMONY=$(ss_base_ceremony status_fetch)
 fi
 case "$BASE_CEREMONY" in
-	old)
-		if signin legacy-register; then
-			pass "boot 1: $OPERATOR registered on $OLD_VERSION through the old console ceremony"
-		else
-			fail "boot 1: $OPERATOR could not be registered on $OLD_VERSION: $SIGNIN_WHY"
-		fi
-		;;
-	identity)
-		echo "::notice::update-smoke ($ARCH): the base $OLD_VERSION is an identity release (its /api/auth/status has firstRun), so it has no pre-update operator: no registration, TC-01 record, move or boot-3 operator check runs"
-		;;
+	old | identity) ;;
 	*) die "the base $OLD_VERSION's GET /api/auth/status has neither hasUsers nor firstRun, or did not answer, so which sign-in it runs is unknown" ;;
 esac
+# The CF-3 leg (#1152): on an identity base, amd64 makes the operator here
+# and signs it in after the update (boot 2) and after the fallback (boot 3).
+# CF3_MADE=yes only when the make passed; every other path has failed
+# (test/lib/update-cf3.sh).
+CF3_MODE=$(ss_cf3_mode "$BASE_CEREMONY" "$ARCH") || die "$CF3_MODE"
+cf3_boot1
 # The base's store state (THE BASE'S STORE STATE, above). The api goes first,
 # because it is what starts and restarts the store; a base with no
 # openbao.service has nothing to stop. The listing is the seal-key script's own
@@ -663,15 +672,11 @@ else
 	expect "slot B boot marker" "$NEW_VERSION" "$(fat_cat "$DISK" 1 rasputin-boot-version-B | tr -d '\n')"
 	expect "slot B's kernel on the ESP is the new kernel" "$NEW_ID" "$(slot_kernel_id "$DISK" B || echo none)"
 fi
-# TC-01 (#1012), from an old base: the poller starts before boot 2's QEMU,
-# so its first reads find no hostfwd bound and go unanswered; boot 1's QEMU
-# has already exited (poweroff_guest waits on it).
-if [ "$BASE_CEREMONY" = old ]; then
-	rm -f "$STATUS_LOG" "$STATUS_STOP"
-	ss_status_record status_fetch "$STATUS_LOG" "$STATUS_STOP" "$BUDGET" 1 &
-	SR_PID=$!
-	echo "boot 2: TC-01's record of GET /api/auth/status is $STATUS_LOG"
-fi
+# TC-01 (#1012), when status_record_wanted 2: from an old base or on a
+# CF-3 leg whose operator boot 1 made (#1152, F-1152-06): the poller starts before boot 2's QEMU, so its
+# first reads find no hostfwd bound and go unanswered; boot 1's QEMU has
+# already exited (poweroff_guest waits on it).
+status_record_start 2
 if boot 2; then
 	expect "boot 2: running slot" B "$(cmdline_slot)"
 	expect "boot 2: running kernel is the new build's" "$NEW_ID" "$(running_id)"
@@ -722,6 +727,9 @@ if boot 2; then
 			fail "boot 2: the move of the pre-update operator $OPERATOR stopped: $SG_FAIL"
 		fi
 	fi
+	# The CF-3 operator signs in after the update (#1152), before the store
+	# leg, which restarts the api. api_https_wait fails the run itself.
+	cf3_signin_again 2
 	# The secrets-store binary (geekdojo/geekdojo-brain#798). Only busybox
 	# applets the image has: no stat and no pgrep, so ls -ln and pidof.
 	BAO_LINE="$(ssh_guest '/usr/bin/bao version' 2>/dev/null | tr -d '\r' | head -1)"
@@ -1027,10 +1035,10 @@ if boot 2; then
 	if [ "$ARCH" = amd64 ]; then
 		ssh_guest 'rauc status mark-bad booted' 2>&1 | sed 's/^/    rauc: /'
 	fi
-	status_record_end
+	status_record_end 2
 	poweroff_guest
 else
-	status_record_end
+	status_record_end 2
 	fail "the updated slot did not come up"
 fi
 
@@ -1042,6 +1050,10 @@ if [ "$ARCH" = arm64 ]; then
 	expect "slot A's boot partition is untouched by the update" "$A_BOOT_BEFORE" "$(part_hash "$DISK" 2)"
 	arm64_load_slot "${ALL_PART:-2}"
 fi
+# TC-01's record again on a CF-3 leg whose operator boot 1 made, from before
+# boot 3's QEMU: first run stays closed on the old slot after the fallback
+# too (#1152, F-1152-06).
+status_record_start 3
 if boot 3; then
 	expect "boot 3: running slot" A "$(cmdline_slot)"
 	expect "boot 3: running kernel is slot A's own" "$OLD_ID" "$(running_id)"
@@ -1065,8 +1077,13 @@ if boot 3; then
 			"$(curl -s -o /dev/null -w '%{http_code}' --connect-to "${CONSOLE_HOST}:443:127.0.0.1:${HTTPS_PORT}" \
 				--cacert "$WORK/operator/mesh-ca.pem" --max-time 5 "https://${CONSOLE_HOST}/api/restore/candidates" || true)"
 	fi
+	# The CF-3 operator signs in on the old slot after mark-bad and GRUB's
+	# fallback (#1152). api_https_wait fails the run itself.
+	cf3_signin_again 3
+	status_record_end 3
 	poweroff_guest
 else
+	status_record_end 3
 	fail "slot A did not come back after the rollback"
 fi
 
@@ -1102,8 +1119,9 @@ console_scan() {
 		*) fail "the scan of the run's logs for the operator's secrets read nothing: $(printf '%s' "$_cs" | tr '\n' ' ')" ;;
 	esac
 }
-# An identity base registers no operator, so it has no needles to look for.
-[ "$BASE_CEREMONY" = old ] && console_scan
+# Whenever the sign-in client saved a secret (legacy-register, or the CF-3
+# create-account, even when a later step failed), its needles are scanned for.
+needles_scan
 
 echo "== consoles: $WORK/console-{1,2,3}.log"
 if [ "$FAILS" -gt 0 ]; then
