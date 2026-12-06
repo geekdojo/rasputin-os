@@ -668,6 +668,31 @@ glue cf3_signin_again 3
 check "TC-1152-07 boot 3: the api and realm waits, then the sign-ins, one pass with both roles" \
 	"$(yes_if one_line "$FAILS|$RAN|$(printf "%s\n" "$OUT" | tail -1)" "0|api|$REALM$SIGNED|PASS: boot 3: the CF-3 operator op signed in on the old slot after the fallback by passkey (roles admin) and by password and recovery code (roles admin)")" "$FAILS|$RAN|$OUT"
 
+# F-1152-06: boot 2's TC-01 record (ss_status_record, whose verdict fails the
+# run on any firstRun:true) runs on an old base and on a CF-3 leg whose
+# operator boot 1 made; cf3_boot1's own CF3_MADE decides the CF-3 side.
+# shellcheck disable=SC2034 # read by update-cf3.sh
+BASE_CEREMONY=identity
+wanted() { if status_record_wanted; then echo record; else echo none; fi; }
+CF3_MODE=signin
+glue cf3_boot1
+check "TC-1152-08 F-1152-06 boot 2: a CF-3 leg whose make passed runs TC-01's first-run-closed record" \
+	"$(yes_if test "$CF3_MADE:$(wanted)" = yes:record)" "$CF3_MADE:$(wanted)"
+REALM_RC=1
+glue cf3_boot1
+check "TC-1152-08 F-1152-06 boot 2: a CF-3 leg whose boot 1 failed runs no record (boot 1 has failed the leg)" \
+	"$(yes_if test "$FAILS|$CF3_MADE:$(wanted)" = "1|:none")" "$FAILS|$CF3_MADE:$(wanted)"
+CF3_MODE=bench ARCH=arm64 CF3_MADE=yes
+glue cf3_boot1
+check "TC-1152-09 F-1152-06 boot 2: the arm64 identity leg runs no record" \
+	"$(yes_if test "$CF3_MADE:$(wanted)" = ":none")" "$CF3_MADE:$(wanted)"
+ARCH=amd64
+# shellcheck disable=SC2034 # read by update-cf3.sh
+BASE_CEREMONY=old CF3_MODE=old
+glue cf3_boot1
+check "TC-1152-10 F-1152-06 boot 2: an old base still runs TC-01's record, CF3_MADE unset" \
+	"$(yes_if test "$CF3_MADE:$(wanted)" = ":record")" "$CF3_MADE:$(wanted)"
+
 # The leg whose create-account saved secrets and whose passkey enrol failed:
 # boot 1 fails it, boots 2 and 3 skip, and the needles are still scanned for.
 cf3_leg() { cf3_boot1; cf3_signin_again 2; cf3_signin_again 3; needles_scan; }

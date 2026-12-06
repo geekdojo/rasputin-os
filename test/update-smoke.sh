@@ -135,8 +135,10 @@
 #      (ss_operator_signin): sign-in ready (firstRun:false ready:true), the
 #      door, a passkey sign-in as administrator at sso-updsmoke.local, and a
 #      password and recovery code sign-in as administrator. A failed wait or
-#      step at any of these points fails the run. None of the old base's
-#      steps above run. On arm64 the identity service is masked (below), so
+#      step at any of these points fails the run. TC-01's record of boot
+#      2's GET /api/auth/status, above, runs too, and fails the run on any
+#      firstRun:true, however brief. None of the old base's other steps
+#      above run. On arm64 the identity service is masked (below), so
 #      boot 1 prints one ::notice:: naming the base, the 2026-11-08 ruling
 #      and IDT-16 on the bench (geekdojo/geekdojo-brain#1018), no operator
 #      step runs, and every other assertion decides the leg.
@@ -678,10 +680,11 @@ else
 	expect "slot B boot marker" "$NEW_VERSION" "$(fat_cat "$DISK" 1 rasputin-boot-version-B | tr -d '\n')"
 	expect "slot B's kernel on the ESP is the new kernel" "$NEW_ID" "$(slot_kernel_id "$DISK" B || echo none)"
 fi
-# TC-01 (#1012), from an old base: the poller starts before boot 2's QEMU,
-# so its first reads find no hostfwd bound and go unanswered; boot 1's QEMU
-# has already exited (poweroff_guest waits on it).
-if [ "$BASE_CEREMONY" = old ]; then
+# TC-01 (#1012), from an old base or on a CF-3 leg whose operator boot 1
+# made (#1152, F-1152-06): the poller starts before boot 2's QEMU, so its
+# first reads find no hostfwd bound and go unanswered; boot 1's QEMU has
+# already exited (poweroff_guest waits on it).
+if status_record_wanted; then
 	rm -f "$STATUS_LOG" "$STATUS_STOP"
 	ss_status_record status_fetch "$STATUS_LOG" "$STATUS_STOP" "$BUDGET" 1 &
 	SR_PID=$!

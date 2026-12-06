@@ -42,6 +42,12 @@
 #       1 made no operator, prints one line (boot 1 has already failed the
 #       leg); a failed api wait has failed the run itself; every other
 #       failure is one fail.
+#   status_record_wanted
+#       0 when boot 2's TC-01 record of GET /api/auth/status runs: an old
+#       base (BASE_CEREMONY old), or a CF-3 leg whose operator boot 1 made
+#       (CF3_MADE yes), where a firstRun:true on boot 2, however brief, is a
+#       first run open to the network (F-1152-06). 1 otherwise: the arm64
+#       identity leg, and an amd64 one whose boot 1 has already failed.
 #   needles_scan
 #       console_scan, whenever the sign-in client saved a secret (a non-empty
 #       $WORK/operator/needles), even when a later step failed.
@@ -100,6 +106,8 @@ cf3_signin_again() {
 		fail "boot $1: the CF-3 operator $OPERATOR could not sign in $_cf3_where: $SG_FAIL"
 	fi
 }
+
+status_record_wanted() { [ "$BASE_CEREMONY" = old ] || [ "$CF3_MADE" = yes ]; }
 
 needles_scan() {
 	if [ -s "$WORK/operator/needles" ]; then console_scan; fi
