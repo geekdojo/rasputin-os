@@ -494,7 +494,9 @@ jobs:
       # The smokes' identity readiness check (geekdojo/geekdojo-brain#974): the
       # realm wait's rounds (200 ends it, a failed unit or the start-hold
       # record stops it, a gone QEMU ends it) and the identity report's
-      # verdicts, with stub collaborators and no clock.
+      # verdicts, with stub collaborators and no clock; and the boot smoke's
+      # Keycloak memory headroom and restart-count verdicts
+      # (geekdojo/geekdojo-brain#1172).
       - name: Identity ready tests
         run: sh test/identity-ready-test.sh
       # The boot smoke's first-run sign-in (geekdojo/geekdojo-brain#993,

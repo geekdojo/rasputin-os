@@ -837,7 +837,8 @@ fi
 # the real image), pg-socket and at-rest. Every line must be PASS.
 # (e) keycloak.service's memory, recorded per build (F-974-04): memory.peak,
 # the running unit's MemoryMax, memory.events max and oom_kill, and
-# memory.stat anon.
+# memory.stat anon; and its NRestarts. An OOM kill, an inactive unit, any
+# restart, or a memory.peak above 90 % of MemoryMax fails (#1172).
 # (f) The role gate: role.controlplane moved aside and both units restarted,
 # each must be skipped (ConditionResult=no, inactive, not failed), and the
 # api's report must then hold an identity: id, which shows the api runs in
@@ -871,6 +872,7 @@ if [ "$ARCH" = amd64 ] && [ "$IR_RC" = 0 ]; then
     echo "events_max=$(awk "\$1 == \"max\" { print \$2 }" $cg/memory.events 2>&1)"
     echo "oom_kill=$(awk "\$1 == \"oom_kill\" { print \$2 }" $cg/memory.events 2>&1)"
     echo "anon=$(awk "\$1 == \"anon\" { print \$2 }" $cg/memory.stat 2>&1)"
+    echo "restarts=$(systemctl show -P NRestarts keycloak.service)"
   ' </dev/null > "$MEM_FACTS" 2>&1 || echo "identity memory: the guest's SSH call returned status $? (asserted below)"
   R=/var/lib/rasputin/role.controlplane
   SSH_CALL_TIMEOUT=120 ssh_guest "
@@ -1206,11 +1208,18 @@ if [ "$ARCH" = amd64 ]; then
   [ "$GC_RC" = 0 ] && [ -s "$GC_OUT" ] && ! grep -qv '^PASS ' "$GC_OUT" \
     || { echo "::error::the identity guest checks did not all pass on the amd64 image (exit ${GC_RC:-not run}): $(grep -v '^PASS ' "$GC_OUT" | head -1)"; exit 1; }
   echo "identity guest checks: every line PASS"
-  # (e) Memory, recorded; only an OOM kill or an inactive unit fails (TC-974-24).
+  # (e) Memory, recorded; an OOM kill or an inactive unit fails (TC-974-24),
+  # and so does any restart or a memory.peak above 90 % of MemoryMax (#1172).
+  # The memory: line's format is read by #1014's I5 parser: leave it as is.
   mem_fact() { sed -n "s/^$1=//p" "$MEM_FACTS" | tr -d '\r' | head -1; }
   echo "keycloak.service memory: memory.peak=$(mem_fact peak) MemoryMax=$(mem_fact memory_max) memory.events max=$(mem_fact events_max) oom_kill=$(mem_fact oom_kill) memory.stat anon=$(mem_fact anon) state=$(mem_fact state)"
+  echo "keycloak.service restarts: NRestarts=$(mem_fact restarts)"
   [ "$(mem_fact oom_kill)" = 0 ] && [ "$(mem_fact state)" = active ] \
     || { echo "::error::keycloak.service was OOM-killed or is not active: oom_kill=$(mem_fact oom_kill) state=$(mem_fact state) memory.peak=$(mem_fact peak) MemoryMax=$(mem_fact memory_max) memory.events max=$(mem_fact events_max) anon=$(mem_fact anon)"; exit 1; }
+  MEM_V=$(identity_restarts_verdict "$(mem_fact restarts)") || { echo "::error::${MEM_V#*: }"; exit 1; }
+  echo "${MEM_V#*: }"
+  MEM_V=$(identity_memory_verdict "$(mem_fact peak)" "$(mem_fact memory_max)") || { echo "::error::${MEM_V#*: }"; exit 1; }
+  echo "${MEM_V#*: }"
   # (f) The role gate (TC-974-25).
   echo "identity role gate:"; sed 's/^/  /' "$RG_FACTS"
   rg_fact() { sed -n "s/^$1=//p" "$RG_FACTS" | tr -d '\r' | head -1; }

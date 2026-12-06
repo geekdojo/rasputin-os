@@ -1,8 +1,9 @@
 #!/bin/sh
 #
-# identity-ready.sh — the smokes' check that the identity service is ready
-# (geekdojo/geekdojo-brain#974, Identity 2.6). Sourced, never run, after
-# test/lib/store-ready.sh, whose alerts_verdict it uses.
+# identity-ready.sh — the smokes' identity checks: that the identity service
+# is ready (geekdojo/geekdojo-brain#974, Identity 2.6), and the boot smoke's
+# Keycloak memory verdicts (geekdojo/geekdojo-brain#1172). Sourced, never run,
+# after test/lib/store-ready.sh, whose alerts_verdict it uses.
 #
 # "Ready" is a realm fact, not a unit state. keycloak.service reads `active`
 # once /health/started answers, about 12 s before Keycloak imports realm
@@ -36,6 +37,20 @@
 #   identity_report_verdict CODE BODYFILE
 #       alerts_verdict for "identity:" on GET /api/alerts: ready is a 200
 #       array with no identity: id.
+#   identity_memory_verdict PEAK MAX
+#       keycloak.service's memory headroom from its cgroup memory.peak and its
+#       running MemoryMax, both raw. Prints a tag, ": " and one sentence that
+#       names both values; the caller prints the sentence (${label#*: }).
+#         0  headroom: ...     PEAK*10 <= MAX*9
+#         1  over: ...         PEAK*10 >  MAX*9
+#         1  unreadable: ...   either value empty or not all digits
+#   identity_restarts_verdict NRESTARTS
+#       keycloak.service's NRestarts. A restart may start a new cgroup and
+#       reset memory.peak and memory.events, so the memory checks hold only
+#       when it is exactly 0. Same output shape:
+#         0  none: ...         0
+#         1  restarted: ...    any other count
+#         1  unreadable: ...   empty or not all digits
 
 IR_PROBE='c=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 --cacert /var/lib/rasputin/trust/identity-ca.pem --cert /var/lib/rasputin/tls/identity-api-client/leaf.pem --key /var/lib/rasputin/tls/identity-api-client/leaf.key https://127.0.0.1:8543/realms/rasputin/.well-known/openid-configuration 2>/dev/null)
 h=no; [ -e /run/rasputin-identity-start-hold/outcome ] && h=yes
@@ -92,3 +107,32 @@ identity_realm_wait() {
 }
 
 identity_report_verdict() { alerts_verdict "identity:" "$1" "$2"; }
+
+# The 90 % is #1014's figure: geekdojo-brain's rasputin-os-release skill,
+# section "The memory headroom check". A changed MemoryMax recalculates it
+# there and edits it here. Shell integer arithmetic, 64-bit on the runner's
+# dash: 872415232 * 9 exceeds 32 bits.
+identity_memory_verdict() {
+	case "$1" in ''|*[!0-9]*) _im_bad=1 ;; *) _im_bad=0 ;; esac
+	case "$2" in ''|*[!0-9]*) _im_bad=1 ;; esac
+	if [ "$_im_bad" = 1 ]; then
+		echo "unreadable: The memory headroom of keycloak.service could not be checked: its memory.peak reads '$1' and its MemoryMax reads '$2', and both must be byte counts."
+		return 1
+	fi
+	if [ $(($1 * 10)) -gt $(($2 * 9)) ]; then
+		echo "over: The memory.peak of keycloak.service, $1 bytes, is above 90 % of its MemoryMax, $2 bytes."
+		return 1
+	fi
+	echo "headroom: The memory.peak of keycloak.service, $1 bytes, is at or below 90 % of its MemoryMax, $2 bytes."
+	return 0
+}
+
+identity_restarts_verdict() {
+	case "$1" in
+		0) echo "none: The keycloak.service unit has not restarted since boot (NRestarts 0), so its memory.peak and memory.events cover its whole run."
+		   return 0 ;;
+		''|*[!0-9]*) echo "unreadable: The keycloak.service unit's NRestarts reads '$1', which is not a count, so a restart that reset its memory counters cannot be ruled out." ;;
+		*) echo "restarted: The keycloak.service unit has restarted $1 times since boot, so its memory.peak and memory.events may cover only its latest run and can hide an OOM kill." ;;
+	esac
+	return 1
+}

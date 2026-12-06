@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests for test/lib/identity-ready.sh, the smokes' identity readiness check
 # (geekdojo/geekdojo-brain#974, TC-974-11): the realm rounds and the identity
-# report's verdicts.
+# report's verdicts; and the boot smoke's Keycloak memory headroom and
+# restart-count verdicts (geekdojo/geekdojo-brain#1172, TC-1172-01..08).
 #
 # How. identity_realm_wait runs with a stub guest runner that answers from a
 # script of lines, one per round, and stub ALIVE collaborators; the interval
@@ -99,6 +100,67 @@ verdict "a non-200" "refused: HTTP 401" 401 '{"error":"no session"}'
 verdict "no answer" no-answer 000 ''
 verdict "a non-JSON body" "unreadable: the body is not JSON" 200 'not json'
 verdict "an element without a string id" "unreadable: an alert has no string id" 200 '[{"id":3}]'
+
+echo
+echo "3. the memory headroom (geekdojo/geekdojo-brain#1172)"
+# mem ID WHAT PEAK MAX WRC TAG — identity_memory_verdict's status is WRC, its
+# label starts with TAG, and the sentence after the tag is a capitalised
+# sentence ending in a full stop. NEEDLES (set before the call) must each be
+# in the label.
+mem() {
+	_got=$(identity_memory_verdict "$3" "$4"); _rc=$?
+	_ok=0
+	[ "$_rc" = "$5" ] || _ok=1
+	case "$_got" in "$6: "[A-Z]*.) ;; *) _ok=1 ;; esac
+	for _n in $NEEDLES; do contains "$_n" "$_got" || _ok=1; done
+	[ -z "$QUOTED" ] || contains "$QUOTED" "$_got" || _ok=1
+	check "$1 $2: status $5, '$6:'" "$_ok" "got '$_got' rc=$_rc"
+}
+QUOTED=""
+NEEDLES="769929216 872415232"
+mem TC-1172-01 "the highest recorded peak, products above 32 bits" 769929216 872415232 0 headroom
+NEEDLES="800000000 872415232"
+mem TC-1172-02 "a peak above 90 % fails, naming both values" 800000000 872415232 1 over
+NEEDLES="900 1000"
+mem TC-1172-03 "exactly 90 % passes" 900 1000 0 headroom
+NEEDLES="901 1000"
+mem TC-1172-04 "one byte above 90 % fails" 901 1000 1 over
+NEEDLES="872415232"
+QUOTED="memory.peak reads ''"
+mem TC-1172-05 "an empty memory.peak fails closed, quoting both values" "" 872415232 1 unreadable
+CATERR="cat: /sys/fs/cgroup/system.slice/keycloak.service/memory.peak: No such file or directory"
+NEEDLES="872415232"
+QUOTED="'$CATERR'"
+mem TC-1172-06 "cat's error as memory.peak fails closed, quoting it" "$CATERR" 872415232 1 unreadable
+NEEDLES="769929216"
+QUOTED="MemoryMax reads 'infinity'"
+mem TC-1172-07 "MemoryMax infinity fails closed, quoting it" 769929216 infinity 1 unreadable
+QUOTED="MemoryMax reads ''"
+mem TC-1172-08 "an empty MemoryMax fails closed" 769929216 "" 1 unreadable
+NEEDLES=""
+QUOTED="memory.peak reads '' and its MemoryMax reads ''"
+mem TC-1172-08 "both empty (a failed SSH call) fails closed" "" "" 1 unreadable
+QUOTED="memory.peak reads ' 769929216'"
+mem "#1172" "a memory.peak with whitespace fails closed" " 769929216" 872415232 1 unreadable
+
+echo
+echo "4. the restart count (geekdojo/geekdojo-brain#1172, F-1172-01)"
+# rst WHAT NRESTARTS WRC TAG — identity_restarts_verdict's status and tag;
+# the label must name the raw value and be a capitalised sentence.
+rst() {
+	_got=$(identity_restarts_verdict "$2"); _rc=$?
+	_ok=0
+	[ "$_rc" = "$3" ] || _ok=1
+	case "$_got" in "$4: "[A-Z]*.) ;; *) _ok=1 ;; esac
+	contains "$2" "$_got" || _ok=1
+	check "F-1172-01 $1: status $3, '$4:'" "$_ok" "got '$_got' rc=$_rc"
+}
+rst "NRestarts 0 passes" 0 0 none
+rst "NRestarts 1 fails: the counters may cover only the latest run" 1 1 restarted
+rst "NRestarts 12 fails" 12 1 restarted
+rst "an empty NRestarts (a failed SSH call) fails closed" "" 1 unreadable
+rst "a non-numeric NRestarts fails closed" "[not set]" 1 unreadable
+rst "a NRestarts with whitespace fails closed" "0 " 1 unreadable
 
 echo
 if [ "$fails" -ne 0 ]; then echo "identity-ready-test: $fails check(s) FAILED"; exit 1; fi
