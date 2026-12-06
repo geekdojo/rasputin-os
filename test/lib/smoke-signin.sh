@@ -120,6 +120,31 @@
 #   ss_move_alive RUNNER
 #       ALIVE for the move wait: 0, unless ss_move_probe has seen a failure
 #       other than not_ready; then it prints that failure and returns 1.
+#
+# The update smoke's CF-3 leg (geekdojo/geekdojo-brain#1152): an operator
+# made on an identity base, signed in after the update and after the
+# fallback. The SS_* variables above are the caller's; each function resets
+# SG_FAIL, and the first step that does not pass sets it, naming the step
+# and what it saw, and stops the rest (status 1).
+#   ss_cf3_mode CEREMONY ARCH
+#       Which path the leg takes, from ss_base_ceremony's word and the
+#       architecture, reading no environment: `signin` (identity on amd64),
+#       `bench` (identity on arm64, whose sign-in is the bench's IDT-16,
+#       geekdojo/geekdojo-brain#1018) or `old` (the CF-2 path, either
+#       architecture), each with 0. Anything else prints one sentence naming
+#       the input and returns 1.
+#   ss_operator_make RPID ALIVE
+#       Makes the operator on the base: the door showing its registration
+#       form (ss_door_probe, DOOR_TRIES), create-account with roles that
+#       include admin (its password and recovery codes saved to SS_STATE),
+#       and enrol passkey with the rp_id RPID. Sets SS_MADE_ROLES.
+#   ss_operator_signin RPID STATUS_PROBE ALIVE
+#       Signs that operator in: STATUS_PROBE (an ss_status_probe) reading
+#       `200 firstRun=false ready=true`, the door showing its form, sign-in
+#       passkey with roles that include admin and the rp_id RPID, and
+#       sign-in recovery-code (a password and the recovery code the page asks
+#       for) with roles that include admin. Sets SS_PASSKEY_ROLES and
+#       SS_RECOVERY_ROLES.
 
 # The ceilings of the waits both smokes run, each polled 2s apart and ended
 # the moment its fact holds:
@@ -134,6 +159,8 @@
 #               2026.11.4-dev.236 saw the check before readiness pass, and the
 #               next one 60s later).
 DOOR_TRIES=60
+# The seconds between the reads of the CF-3 leg's waits.
+SS_POLL=2
 
 # The move's journal facts: rasputin-control-plane e8f75376
 # api/internal/identity/move/move.go:199 and :227, logged through logkit's
@@ -370,4 +397,65 @@ ss_move_alive() {
 	[ $? = 2 ] || return 0
 	echo "the move failed for good: $_ma_said"
 	return 1
+}
+
+# ------------------------------------------- the update smoke's CF-3 leg ----
+
+ss_cf3_mode() {
+	case "$1:$2" in
+		identity:amd64) echo signin ;;
+		identity:arm64) echo bench ;;
+		old:amd64 | old:arm64) echo old ;;
+		*)
+			echo "the base's sign-in '${1:-<none>}' on the architecture '${2:-<none>}' has no CF-3 path: want identity or old, on amd64 or arm64"
+			return 1
+			;;
+	esac
+}
+
+# ss_admin_roles WHAT — the roles in the last signin.py line, kept in
+# SS_ROLES; when they lack admin, sets SG_FAIL naming WHAT and them, and 1.
+ss_admin_roles() {
+	SS_ROLES=$(sg_field roles)
+	case ",$SS_ROLES," in *,admin,*) return 0 ;; esac
+	sg_fail "$1 holds the roles '${SS_ROLES:-none}', with no admin"
+	return 1
+}
+
+# ss_rp_id WHAT RPID — 0 when the last signin.py line's rp_id is RPID; else
+# sets SG_FAIL naming WHAT and both values, and 1.
+ss_rp_id() {
+	_rp=$(sg_field rp_id)
+	[ "$_rp" = "$2" ] && return 0
+	sg_fail "$1 was made for the RP ID '${_rp:-none}', not $2"
+	return 1
+}
+
+ss_operator_make() {
+	SG_FAIL="" SS_MADE_ROLES=""
+	ss_wait "the console's sign-up reaching the door's registration form" "$DOOR_TRIES" "$SS_POLL" ss_door_probe "$2" \
+		|| { sg_fail "the door never showed its registration form (last: ${SS_LAST:-nothing})"; return 1; }
+	sg create-account || return 1
+	ss_admin_roles "the account create-account made" || return 1
+	# shellcheck disable=SC2034 # the caller's pass line reads it
+	SS_MADE_ROLES=$SS_ROLES
+	sg enrol passkey || return 1
+	ss_rp_id "the passkey enrol passkey made" "$1"
+}
+
+ss_operator_signin() {
+	SG_FAIL="" SS_PASSKEY_ROLES="" SS_RECOVERY_ROLES=""
+	ss_wait "sign-in ready (GET /api/auth/status 200 firstRun=false ready=true)" "$DOOR_TRIES" "$SS_POLL" "$2" "$3" \
+		|| { sg_fail "sign-in never became ready (last: ${SS_LAST:-nothing})"; return 1; }
+	ss_wait "the console's sign-up reaching the door's registration form" "$DOOR_TRIES" "$SS_POLL" ss_door_probe "$3" \
+		|| { sg_fail "the door never showed its registration form (last: ${SS_LAST:-nothing})"; return 1; }
+	sg sign-in passkey || return 1
+	ss_admin_roles "the passkey sign-in" || return 1
+	# shellcheck disable=SC2034 # the caller's pass line reads it
+	SS_PASSKEY_ROLES=$SS_ROLES
+	ss_rp_id "the passkey sign-in" "$1" || return 1
+	sg sign-in recovery-code || return 1
+	ss_admin_roles "the password and recovery code sign-in" || return 1
+	# shellcheck disable=SC2034 # the caller's pass line reads it
+	SS_RECOVERY_ROLES=$SS_ROLES
 }

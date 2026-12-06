@@ -10,7 +10,11 @@
 # tag (a branch name on a dispatch), which is never a base. The bases, in
 # order, each once:
 #   1. the newest published (non-draft) release: the image most of the fleet
-#      updates from;
+#      updates from. Releases are cut in one line from main, so this is
+#      also the last identity release, the base the update smoke's CF-3 leg
+#      makes its operator on and signs in after the update and after the
+#      fallback (geekdojo/geekdojo-brain#1152). Which sign-in a base runs
+#      is read on the base from its /api/auth/status, never from here;
 #   2. the newest stable: non-draft, not a prerelease. Today it is the last
 #      release without identity; once Identity 6.6 is cut it is the last
 #      identity release, so the one rule covers both;

@@ -1187,7 +1187,9 @@ jobs:
           retention-days: 1
 
   # Which published images the update smoke starts from: the newest published
-  # release (the image most of the fleet updates from), the newest stable
+  # release (the image most of the fleet updates from, and the last identity
+  # release, whose operator the CF-3 leg signs in after the update and the
+  # fallback, geekdojo/geekdojo-brain#1152), the newest stable
   # (geekdojo/geekdojo-brain#1012), plus any one-off versions named in the
   # update_smoke_from input, each on both arches. scripts/update-plan.sh
   # decides, tested by test/update-plan-test.sh. Its own job so the matrix is

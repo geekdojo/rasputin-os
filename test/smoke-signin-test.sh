@@ -2,7 +2,9 @@
 # Tests for test/lib/smoke-signin.sh, the boot smoke's first-run sign-in
 # wrapper and its fact polls (geekdojo/geekdojo-brain#993, TC-993-22), and
 # the update smoke's move facts and the step sequence both smokes share
-# (geekdojo/geekdojo-brain#1012, TC-1012-08 to -11, -16 and -19).
+# (geekdojo/geekdojo-brain#1012, TC-1012-08 to -11, -16 and -19), and the
+# CF-3 leg's path choice, operator make and sign-ins
+# (geekdojo/geekdojo-brain#1152, TC-1152-02 to -04).
 #
 # How. smoke_signin runs a stub signin.py (a python3 script that prints the
 # line and exits with the status the case puts in its environment, and writes
@@ -417,6 +419,132 @@ for k in 1 3 0; do
 	check "TC-1012-19 failing step $k: SG_FAIL names it, and the wrapper makes it $want_fails fail" \
 		"$(holds '[ "$(printf "%s\n" "$OUT" | tail -1)" = "$want" ] && [ "$(printf "%s\n" "$OUT" | grep -c "^FAIL: the move stopped: ")" = "$want_fails" ]')" "$OUT"
 done
+
+echo "== ss_cf3_mode (TC-1152-02)"
+# Each case runs with the environment's CEREMONY-like names set to values
+# that would change the answer if the function read them.
+for c in "identity|amd64|0|signin" "identity|arm64|0|bench" "old|amd64|0|old" "old|arm64|0|old" \
+	"unknown|amd64|1|the base's sign-in 'unknown' on the architecture 'amd64' has no CF-3 path" \
+	"|amd64|1|the base's sign-in '<none>' on the architecture 'amd64' has no CF-3 path" \
+	"identity|riscv64|1|the base's sign-in 'identity' on the architecture 'riscv64' has no CF-3 path"; do
+	cer=${c%%|*} rest=${c#*|}; arch=${rest%%|*}; rest=${rest#*|}; want=${rest%%|*}; said=${rest#*|}
+	OUT=$(BASE_CEREMONY=old ARCH=arm64 CEREMONY=old ss_cf3_mode "$cer" "$arch"); RC=$?
+	check "TC-1152-02 ss_cf3_mode '$cer' '$arch': rc $want, '$said'" \
+		"$(holds '[ "$RC" = "$want" ] && [ "$(printf "%s\n" "$OUT" | wc -l | tr -d " ")" = 1 ] && case "$OUT" in "$said"*) true ;; *) false ;; esac')" "rc=$RC $OUT"
+done
+
+# The CF-3 stub signin.py: logs each verb (and its WHAT) to CF3_LOG, and
+# answers from CF3_<STEP> ("RC|LINE"), a pass as administrator at
+# sso-c1.local by default.
+cat >"$TMP/cf3.py" <<'EOF'
+import os, sys
+verb = sys.argv[1]
+step = verb if verb in ("create-account", "door-page") else verb + " " + sys.argv[2]
+with open(os.environ["CF3_LOG"], "a") as f:
+    f.write(step + "\n")
+key = "CF3_" + step.upper().replace("-", "_").replace(" ", "_")
+rc, line = os.environ.get(key, "0|PASS roles=admin; rp_id=sso-c1.local; pages=x").split("|", 1)
+print(f"signin {step} {line}" if verb != "door-page" else f"signin door-page {line}")
+sys.exit(int(rc))
+EOF
+CF3_LOG="$TMP/cf3.log"
+export CF3_LOG
+cf3_unset() { unset CF3_DOOR_PAGE CF3_CREATE_ACCOUNT CF3_ENROL_PASSKEY CF3_SIGN_IN_PASSKEY CF3_SIGN_IN_RECOVERY_CODE; }
+alive_ok() { echo alive >>"$TMP/alive"; }
+alive_dead() { echo alive >>"$TMP/alive"; return 1; }
+# cf3_run FUNCTION ARG... — FUNCTION in this shell (SG_FAIL and the roles
+# survive) against the stub, with its output in OUT and its log in RAN.
+cf3_run() {
+	: >"$CF3_LOG"; : >"$TMP/alive"
+	# shellcheck disable=SC2034 # read by the lib
+	SS_SIGNIN="$TMP/cf3.py" DOOR_TRIES=3 SS_POLL=0
+	"$@" >"$TMP/cf3.out" 2>&1; RC=$?
+	# shellcheck disable=SC2034 # read by the lib
+	SS_SIGNIN="$TMP/signin.py" DOOR_TRIES=60 SS_POLL=2
+	OUT=$(cat "$TMP/cf3.out"); RAN=$(tr '\n' '|' <"$CF3_LOG")
+	cf3_unset
+}
+DOORS3="door-page|door-page|door-page|"
+
+echo "== ss_operator_make (TC-1152-03)"
+export CF3_DOOR_PAGE="2|INCONCLUSIVE The door answered with login-error."
+cf3_run ss_operator_make sso-c1.local alive_ok
+check "TC-1152-03 the door wait runs out: rc 1, SG_FAIL names the door and its last state" \
+	"$(holds '[ "$RC" = 1 ] && contains "the door never showed its registration form (last: The door answered with login-error.)" "$SG_FAIL"')" "rc=$RC SG_FAIL=$SG_FAIL"
+check "TC-1152-03 the door wait runs out: DOOR_TRIES reads, no create-account" "$(yes_if test "$RAN" = "$DOORS3")" "$RAN"
+cf3_run ss_operator_make sso-c1.local alive_dead
+check "TC-1152-03 ALIVE fails: the wait stops at once, no probe ran, SG_FAIL set" \
+	"$(holds '[ "$RC" = 1 ] && [ -z "$RAN" ] && [ "$(wc -l <"$TMP/alive" | tr -d " ")" = 1 ] && contains "the door never showed" "$SG_FAIL"')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+for rc in 1 2; do
+	export CF3_CREATE_ACCOUNT="$rc|FAIL fact=page: no"
+	cf3_run ss_operator_make sso-c1.local alive_ok
+	check "TC-1152-03 create-account exits $rc: SG_FAIL set, no enrol" \
+		"$(holds '[ "$RC" = 1 ] && [ "$RAN" = "door-page|create-account|" ] && [ "$SG_FAIL" = "signin.py create-account did not pass" ]')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+done
+export CF3_CREATE_ACCOUNT="0|PASS roles=viewer; pages=login-register"
+cf3_run ss_operator_make sso-c1.local alive_ok
+check "TC-1152-03 create-account without admin: SG_FAIL names the roles, no enrol" \
+	"$(holds '[ "$RC" = 1 ] && [ "$RAN" = "door-page|create-account|" ] && contains "holds the roles '"'"'viewer'"'"', with no admin" "$SG_FAIL"')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+export CF3_ENROL_PASSKEY="0|PASS rp_id=sso-other.local;"
+cf3_run ss_operator_make sso-c1.local alive_ok
+check "TC-1152-03 enrol passkey at another RP ID: SG_FAIL names both values" \
+	"$(holds '[ "$RC" = 1 ] && contains "'"'"'sso-other.local'"'"', not sso-c1.local" "$SG_FAIL"')" "rc=$RC SG_FAIL=$SG_FAIL"
+cf3_run ss_operator_make sso-c1.local alive_ok
+check "TC-1152-03 all pass: door-page, create-account and enrol passkey in order, SG_FAIL empty, roles kept" \
+	"$(holds '[ "$RC" = 0 ] && [ "$RAN" = "door-page|create-account|enrol passkey|" ] && [ -z "$SG_FAIL" ] && [ "$SS_MADE_ROLES" = admin ]')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL roles=$SS_MADE_ROLES"
+SG_FAIL="left over"
+cf3_run ss_operator_make sso-c1.local alive_ok
+check "TC-1152-03 a failure left by an earlier sequence does not stop the make" "$(yes_if test "$RC:$SG_FAIL" = 0:)" "rc=$RC SG_FAIL=$SG_FAIL"
+
+echo "== ss_operator_signin (TC-1152-04)"
+# The status PROBE: ss_status_probe on fetch_script's answers, logged.
+st_probe() { echo status >>"$CF3_LOG"; ss_status_probe fetch_script "$TMP/cf3-status.log"; }
+# shellcheck disable=SC2034 # read in holds' expressions
+STATUS3="status|status|status|"
+for a in '200 {"firstRun":true,"ready":true}|200 firstRun=true ready=true' '- |noanswer' '200 not json|unparsed'; do
+	answers "${a%%|*}"
+	cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
+	check "TC-1152-04 the status reads '${a#*|}' throughout: SG_FAIL names it, no door or sign-in" \
+		"$(holds '[ "$RC" = 1 ] && [ "$RAN" = "$STATUS3" ] && contains "sign-in never became ready (last: GET /api/auth/status: ${a#*|})" "$SG_FAIL"')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+done
+answers '200 {"firstRun":false,"ready":true}'
+cf3_run ss_operator_signin sso-c1.local st_probe alive_dead
+check "TC-1152-04 ALIVE fails: the wait stops at once, nothing probed, SG_FAIL set" \
+	"$(holds '[ "$RC" = 1 ] && [ -z "$RAN" ] && [ "$(wc -l <"$TMP/alive" | tr -d " ")" = 1 ] && contains "sign-in never became ready" "$SG_FAIL"')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+export CF3_DOOR_PAGE="2|INCONCLUSIVE The door answered with login-error."
+cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
+check "TC-1152-04 the door never shows its form: SG_FAIL names it, no sign-in" \
+	"$(holds '[ "$RC" = 1 ] && [ "$RAN" = "status|$DOORS3" ] && contains "the door never showed its registration form" "$SG_FAIL"')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+for rc in 1 2; do
+	export CF3_SIGN_IN_PASSKEY="$rc|FAIL fact=page: no"
+	cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
+	check "TC-1152-04 sign-in passkey exits $rc: SG_FAIL set, no later step" \
+		"$(holds '[ "$RC" = 1 ] && [ "$RAN" = "status|door-page|sign-in passkey|" ] && [ "$SG_FAIL" = "signin.py sign-in passkey did not pass" ]')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+done
+for c in "0|PASS roles=viewer; rp_id=sso-c1.local;|holds the roles 'viewer', with no admin" \
+	"0|PASS roles=admin; rp_id=sso-other.local;|'sso-other.local', not sso-c1.local"; do
+	export CF3_SIGN_IN_PASSKEY="${c%|*}"
+	cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
+	check "TC-1152-04 the passkey sign-in '${c%|*}': SG_FAIL names it, no recovery-code sign-in" \
+		"$(holds '[ "$RC" = 1 ] && [ "$RAN" = "status|door-page|sign-in passkey|" ] && contains "${c##*|}" "$SG_FAIL"')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+done
+for c in "1|FAIL fact=code: refused|signin.py sign-in recovery-code did not pass" \
+	"2|INCONCLUSIVE no page|signin.py sign-in recovery-code did not pass" \
+	"0|PASS roles=viewer;|the password and recovery code sign-in holds the roles 'viewer', with no admin"; do
+	export CF3_SIGN_IN_RECOVERY_CODE="${c%|*}"
+	cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
+	check "TC-1152-04 the recovery-code sign-in '${c%|*}': rc 1, SG_FAIL '${c##*|}'" \
+		"$(holds '[ "$RC" = 1 ] && [ "$RAN" = "status|door-page|sign-in passkey|sign-in recovery-code|" ] && [ "$SG_FAIL" = "${c##*|}" ]')" "rc=$RC ran=$RAN SG_FAIL=$SG_FAIL"
+done
+SG_FAIL="left over"
+cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
+check "TC-1152-04 all pass: status, door, sign-in passkey and sign-in recovery-code in order, SG_FAIL empty, both roles kept" \
+	"$(holds '[ "$RC" = 0 ] && [ "$RAN" = "status|door-page|sign-in passkey|sign-in recovery-code|" ] && [ -z "$SG_FAIL" ] && [ "$SS_PASSKEY_ROLES:$SS_RECOVERY_ROLES" = admin:admin ]')" \
+	"rc=$RC ran=$RAN SG_FAIL=$SG_FAIL roles=$SS_PASSKEY_ROLES:$SS_RECOVERY_ROLES"
+answers '- ' '200 {"firstRun":false,"ready":false}' '200 {"firstRun":false,"ready":true}'
+cf3_run ss_operator_signin sso-c1.local st_probe alive_ok
+check "TC-1152-04 a status that becomes ready on the third read: the sign-ins run after it" \
+	"$(yes_if test "$RC:$RAN" = "0:status|status|status|door-page|sign-in passkey|sign-in recovery-code|")" "rc=$RC ran=$RAN"
 
 if [ "$fails" -ne 0 ]; then
 	echo "smoke-signin-test ($SS_TEST_SHELL): $fails failed"
