@@ -473,6 +473,18 @@ jobs:
         env:
           REQUIRE_BUSYBOX: "1"
         run: sh test/identity-rollback-test.sh
+      # A staged identity restore applied before the database opens its data
+      # (geekdojo/geekdojo-brain#1007): every decision of identity-restore.sh
+      # against a scratch tree: nothing staged, already applied with its
+      # leftovers, the whole-directory swap with the live owner, each bad
+      # staged member and live path refused, a failure at each step, the
+      # interrupted states finished forward only on this restore's evidence,
+      # stale work never committed, and no data byte in any output, under
+      # dash, bash, busybox ash and busybox's own applets.
+      - name: Identity restore apply tests
+        env:
+          REQUIRE_BUSYBOX: "1"
+        run: sh test/identity-restore-test.sh
       # A store's roll-forward, its root step (geekdojo/geekdojo-brain#1132):
       # every decision of rasputin-store-migrate.sh against a scratch tree:
       # nothing, the move-aside and a failure at each of its steps, the
@@ -934,7 +946,10 @@ jobs:
       # scenarios 43 to 46): the previous Keycloak, 26.7.5, migrated forward to
       # the pin, then started again on the migrated data: refused with no
       # copy, its sign-in page answering 500 when the gate is bypassed, and
-      # the pre-update copy put back so it answers 200. Same job: it
+      # the pre-update copy put back so it answers 200; and Identity 5.4's
+      # restore step (geekdojo/geekdojo-brain#1007, scenarios 47 and 48): a
+      # staged cold copy swapped in before the version gate and PostgreSQL,
+      # and the state between its renames finished after tmpfiles. Same job: it
       # builds the same image. Before the store unit's step, so it
       # runs and reports whatever that step does.
       - name: Identity units against real systemd and the pinned Keycloak (conditions, start wait, sandbox, hold, exit records, version gate TS-30)

@@ -43,13 +43,21 @@ Group=postgres
 # The database's start time is not measured; 1 h is a chosen bound, the same
 # as the identity service's.
 TimeoutStartSec=1h
-# ExecStartPre= slots, in this order, ahead of the lines below:
-#   Identity 5.4: identity-restore.sh (a staged restore), a later item
-#   Identity 5.6 (geekdojo/geekdojo-brain#1009): the version gate. `+`, root:
-#   it reads the slot's versions and the data's, and on a fallback across a
-#   version bump puts #1008's pre-update copy back before the database
-#   starts, or refuses. No `-`: a refusal fails the start, so neither the
-#   database nor the identity service runs on data a newer release migrated.
+# A staged identity restore (geekdojo/geekdojo-brain#1007, Identity 5.4): when
+# restore-pending/identity/ holds one, this swaps its data/ in for the live
+# data directory and writes restore-pending/identity/applied, which the api
+# requires before it starts on a staged identity restore (#1006). Nothing
+# staged, or already applied: a silent no-op. First, so the version gate below
+# reads the restored data and the staged keycloak-version, and the init gate
+# records untouched rather than creating a database. `+` runs it as root
+# outside this sandbox (the staged tree is root's); no `-`, because a refused
+# or failed apply must fail the start rather than start on the old data.
+ExecStartPre=+/usr/lib/rasputin/identity/identity-restore.sh
+# Identity 5.6 (geekdojo/geekdojo-brain#1009): the version gate. `+`, root: it
+# reads the slot's versions and the data's, and on a fallback across a
+# version bump puts #1008's pre-update copy back before the database starts,
+# or refuses. No `-`: a refusal fails the start, so neither the database nor
+# the identity service runs on data a newer release migrated.
 ExecStartPre=+/usr/lib/rasputin/identity/rasputin-identity-rollback.sh
 # Identity 2.7 (geekdojo/geekdojo-brain#975): first boot creates the data once,
 # on facts. The gate (`+`, root) decides from the data directory and `armed`,

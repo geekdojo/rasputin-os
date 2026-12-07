@@ -2,8 +2,8 @@
 #
 # rasputin-identity-rollback.sh — the identity service's version gate
 # (geekdojo/geekdojo-brain#1009, Identity 5.6; lifecycle.md §1.4).
-# keycloak-db.service runs it as its first ExecStartPre=, before
-# identity-db-init-gate.sh pre, with `+` (root, outside the database's
+# keycloak-db.service runs it as its second ExecStartPre=, after
+# identity-restore.sh (#1007) and before identity-db-init-gate.sh pre, with `+` (root, outside the database's
 # sandbox) and WITHOUT `-`: a refused or failed gate fails the database's
 # start, and keycloak.service, which Requires= it, never starts. The api does
 # not depend on either unit, so it stays up.
