@@ -635,6 +635,13 @@ jobs:
         run: python3 -I test/keycloak-watch-test.py
       - name: CVE watch failed-step tests
         run: sh test/cve-watch-decide-test.sh
+      # The retried `gh api` fetch both watch steps use: a cancelled HTTP/2
+      # stream is retried up to three times and only a complete response is
+      # kept. A fake gh; nothing here touches the network. Under sh and dash.
+      - name: gh api fetch retry tests
+        env:
+          TEST_SHELLS: "sh dash"
+        run: sh test/gh-api-fetch-test.sh
       # release.yml's source-bundle job (geekdojo/geekdojo-brain#970): the
       # legal-info check (GPL-family sources saved, unknown licences, the JRE's
       # JDK source) and the baked-image check (reviewed entries, the dpkg
