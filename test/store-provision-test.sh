@@ -208,6 +208,7 @@ setup() {
 	PD="$W/openbao-policy"
 	mkdir -p "$WORK" "$CREDS" "$LOG" "$STATE" "$PD"
 	printf 'path "rasputin-app-keys/encrypt/+" {\n  capabilities = ["update"]\n}\n' > "$PD/rasputin-app-keys.hcl"
+	printf 'path "sys/mounts/auth/cert/tune" {\n  capabilities = ["read", "update"]\n}\n' > "$PD/rasputin-app-cert-tune.hcl"
 	printf 'role\trasputin-rel-x\trasputin-bindable\n' > "$CONFIG"
 	: > "$CREDS/store-ca.pem"; : > "$CREDS/provisioner.pem"; : > "$CREDS/provisioner.key"
 	BOOT_ID="b00710d0-0000-4000-8000-000000000805"
@@ -552,11 +553,14 @@ app_calls() { count 'rasputin-app-' "$LOG/bao"; }
 author_logins() { count '^login .*name=rasputin-author$' "$LOG/bao"; }
 authored_cases() {
 	_tab=$(printf '\t')
-	# The shipped file holds exactly the three items, in order.
-	ok "TC-1084-34 the shipped provision.tsv's items are the engine, the policy and the role, in that order" \
+	# The shipped file holds exactly #1084's three items, then #1173's
+	# cert-tune policy and role, in order.
+	ok "TC-1084-34 TC-1173-22 the shipped provision.tsv's items are the app-key engine, policy and role, then the cert-tune policy and role, in that order" \
 		"$(yes_if [ "$(grep -v -e '^#' -e '^[[:space:]]*$' "$SHIPPED")" = "engine${_tab}rasputin-app-keys${_tab}transit
 policy${_tab}rasputin-app-keys
-role${_tab}rasputin-app-keys${_tab}rasputin-app-keys" ])" "$(grep -v '^#' "$SHIPPED")"
+role${_tab}rasputin-app-keys${_tab}rasputin-app-keys
+policy${_tab}rasputin-app-cert-tune
+role${_tab}rasputin-app-cert-tune${_tab}rasputin-app-cert-tune" ])" "$(grep -v '^#' "$SHIPPED")"
 
 	# A store initialised before the author: unchanged, the sentence at <6>,
 	# no author login, no rasputin-app-* call.
@@ -574,11 +578,12 @@ list auth/cert/certs" ])" "$(cat "$LOG/bao")"
 	ok "TC-1084-34 old store: the record says unchanged, and the line is <6> with the sentence" \
 		"$(yes_if eval '[ "$(rec outcome)" = unchanged ] && [ "$OUT" = "<6>$TAG: outcome=unchanged changed=0 reason=\"$NO_AUTHOR_REASON\"" ]')" "$OUT"
 
-	# A fresh store: applied changed=3, as the author, then unchanged.
+	# A fresh store: applied changed=5 (#1084's three items and #1173's two),
+	# as the author, then unchanged.
 	shipped_store "$NEW_ROLES"; run apply
-	ok "TC-1084-34 fresh store: apply exits 0, applied changed=3" \
-		"$(yes_if eval '[ "$RC" = 0 ] && [ "$(res outcome)" = applied ] && [ "$(res changed)" = 3 ]')" "rc=$RC $(cat "$WORK/result" 2>&1) $(cat "$W/stderr")"
-	ok "TC-1084-34 fresh store: the calls are the provisioner's login and list, the author's login, then the engine, policy and role, each read first where it can be" \
+	ok "TC-1084-34 fresh store: apply exits 0, applied changed=5" \
+		"$(yes_if eval '[ "$RC" = 0 ] && [ "$(res outcome)" = applied ] && [ "$(res changed)" = 5 ]')" "rc=$RC $(cat "$WORK/result" 2>&1) $(cat "$W/stderr")"
+	ok "TC-1084-34 fresh store: the calls are the provisioner's login and list, the author's login, then the engine, the two policies and the two roles (the script applies engines, then policies, then roles), each read first where it can be" \
 		"$(yes_if [ "$(cat "$LOG/bao")" = "login -method=cert -token-only -no-store name=rasputin-provisioner
 list auth/cert/certs
 login -method=cert -token-only -no-store name=rasputin-author
@@ -586,13 +591,16 @@ read sys/mounts/rasputin-app-keys
 write sys/mounts/rasputin-app-keys type=transit
 read -field=policy sys/policies/acl/rasputin-app-keys
 write sys/policies/acl/rasputin-app-keys policy=@$PD/rasputin-app-keys.hcl
-write auth/cert/certs/rasputin-app-keys certificate=@$CREDS/store-ca.pem allowed_common_names=rasputin-app-keys token_policies=rasputin-app-keys token_no_default_policy=true token_ttl=1h" ])" "$(cat "$LOG/bao")"
+read -field=policy sys/policies/acl/rasputin-app-cert-tune
+write sys/policies/acl/rasputin-app-cert-tune policy=@$PD/rasputin-app-cert-tune.hcl
+write auth/cert/certs/rasputin-app-keys certificate=@$CREDS/store-ca.pem allowed_common_names=rasputin-app-keys token_policies=rasputin-app-keys token_no_default_policy=true token_ttl=1h
+write auth/cert/certs/rasputin-app-cert-tune certificate=@$CREDS/store-ca.pem allowed_common_names=rasputin-app-cert-tune token_policies=rasputin-app-cert-tune token_no_default_policy=true token_ttl=1h" ])" "$(cat "$LOG/bao")"
 	ok "TC-1084-34 fresh store: the author's login carried no token, and every rasputin-app-* call carried the author's" \
 		"$(yes_if eval '[ "$(sed -n 3p "$LOG/bao.env")" = "login timeout=2s retries=0 addr=https://127.0.0.1:8200 cacert=$CREDS/store-ca.pem cert=$CREDS/provisioner.pem key=$CREDS/provisioner.key token=none" ] && [ "$(sed -n "4,\$p" "$LOG/bao.env" | grep -vc " token=author\$")" = 0 ]')" "$(cat "$LOG/bao.env")"
-	ok "TC-1084-34 fresh store: the policy written is the image file's text" \
-		"$(yes_if cmp -s "$PD/rasputin-app-keys.hcl" "$STATE/policy-rasputin-app-keys")"
+	ok "TC-1084-34 fresh store: each policy written is the image file's text" \
+		"$(yes_if eval 'cmp -s "$PD/rasputin-app-keys.hcl" "$STATE/policy-rasputin-app-keys" && cmp -s "$PD/rasputin-app-cert-tune.hcl" "$STATE/policy-rasputin-app-cert-tune"')"
 	ok "TC-1084-34 fresh store: one <6> line per item" \
-		"$(yes_if eval 'contains "<6>$TAG: added the transit engine rasputin-app-keys." "$OUT" && contains "<6>$TAG: added the policy rasputin-app-keys from $PD/rasputin-app-keys.hcl." "$OUT" && contains "<6>$TAG: added the cert role rasputin-app-keys, bound to rasputin-app-keys." "$OUT"')" "$OUT"
+		"$(yes_if eval 'contains "<6>$TAG: added the transit engine rasputin-app-keys." "$OUT" && contains "<6>$TAG: added the policy rasputin-app-keys from $PD/rasputin-app-keys.hcl." "$OUT" && contains "<6>$TAG: added the cert role rasputin-app-keys, bound to rasputin-app-keys." "$OUT" && contains "<6>$TAG: added the policy rasputin-app-cert-tune from $PD/rasputin-app-cert-tune.hcl." "$OUT" && contains "<6>$TAG: added the cert role rasputin-app-cert-tune, bound to rasputin-app-cert-tune." "$OUT"')" "$OUT"
 	_w1=$(grep -c '^write' "$LOG/bao")
 	run apply
 	ok "TC-1084-34 fresh store, the next run: unchanged changed=0 and no write" \

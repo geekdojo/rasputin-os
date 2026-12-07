@@ -1296,7 +1296,7 @@ esac
 # check never ran, the sign-in failed, or the store never read ready. Read on
 # amd64 only: the report needs a session, and the sign-in that makes one runs
 # where identity does (#993). arm64's store proves itself above and below by
-# outcome=initialised and outcome=applied changed=3.
+# outcome=initialised and outcome=applied changed=5.
 rm -f "$SR_JAR"
 if [ "$ARCH" = amd64 ]; then
   store_ready_report "$SR_STAGE" "$SR_REASON" "$SR_RC" "$SR_LAST" "$SR_AT" || exit 1
@@ -1305,9 +1305,10 @@ else
 fi
 # The store's provisioner (geekdojo/geekdojo-brain#805, TC-805-35). After the
 # store's first start the provisioner runs once. This release's provision.tsv
-# lists the app-key engine, its policy and its role (#1084, TC-1084-36), added
-# on a fresh store through the author identity init.json now makes, so its
-# first line is outcome=applied changed=3. A failed line fails the image; so
+# lists the app-key engine, its policy and its role (#1084, TC-1084-36), and
+# the cert-tune policy and role (#1173), added on a fresh store through the
+# author identity init.json now makes, so its first line is outcome=applied
+# changed=5. A failed line fails the image; so
 # does silence: then nothing provisioned, or nothing recorded that it did. So
 # does unchanged: on a fresh store that means the author role is missing and
 # app keys are unavailable.
@@ -1327,9 +1328,9 @@ if grep -aqE "$PV_DEP" "$CONSOLE_LOG"; then
   exit 1
 fi
 case "$PV_LINE" in
-  "rasputin-store-provision: outcome=applied changed=3 "*) echo "secrets store provisioner ran after the store's first start: ${PV_LINE%% reason=*}" ;;
+  "rasputin-store-provision: outcome=applied changed=5 "*) echo "secrets store provisioner ran after the store's first start: ${PV_LINE%% reason=*}" ;;
   "") echo "::error::no 'rasputin-store-provision: outcome=' line reached the serial console in ${SI_AT}s — the store's provisioner never ran after its first start, or openbao.service lost the ExecStartPost= that starts rasputin-store-provision.service."; exit 1 ;;
-  *) echo "::error::the secrets store's provisioner did not report outcome=applied changed=3 (the app-key engine, policy and role, geekdojo/geekdojo-brain#1084) on a fresh control plane: $PV_LINE"; exit 1 ;;
+  *) echo "::error::the secrets store's provisioner did not report outcome=applied changed=5 (the app-key engine, policy and role, geekdojo/geekdojo-brain#1084, and the cert-tune policy and role, #1173) on a fresh control plane: $PV_LINE"; exit 1 ;;
 esac
 
 [ "$api" = 1 ] \
