@@ -30,8 +30,13 @@
 # reads a mode-000 file, so the unreadable-file case would pass over nothing.
 #
 # Durations. RASPUTIN_STOREPROV_UNSEAL_BOUND is 1 in the cases that reach the
-# bound, and 37 in the cases that must end before it, so a leftover bound
-# sleeper is `sleep 37` and nothing else. The one case that must prove the
+# bound, and LONG_BOUND (37 followed by this suite's pid) in the cases that
+# must end before it, so a leftover bound sleeper is `sleep $LONG_BOUND` and
+# nothing else. The pid makes it this run's alone: no live process shares it,
+# so a concurrent run of this suite, whose sleepers live while it does, never
+# has the same sleeper, and only this run's leftovers fail the check
+# (geekdojo/geekdojo-brain#1173: a machine-wide `sleep 37` count failed on
+# another run's sleeper). The one case that must prove the
 # wait lasted the whole bound uses 2: in whole seconds a run of 2 s or more
 # reads 2 or more, and one that ended under a second reads 1 at most. The fake health ask honours
 # BAO_CLIENT_TIMEOUT as the real client does.
@@ -68,7 +73,9 @@ if [ -z "${TEST_SHELLS:-}" ]; then
 fi
 
 TMP=$(mktemp -d)
-trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+# The long bound, unique to this run (see Durations above).
+LONG_BOUND="37$$"
+trap 'end_bound_sleepers; chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 
 BUSYBOX_DIR=""
 if command -v busybox >/dev/null 2>&1; then
@@ -207,7 +214,7 @@ setup() {
 	printf '%s\n' "$BOOT_ID" > "$W/bootid"
 	: > "$W/kmsg"
 	FAKE_INVOCATION_ID=$INV FAKE_JOURNAL="" FAKE_JOURNAL_DELAY="" FAKE_HEALTH=503 FAKE_LOGIN=ok
-	FAKE_MOUNT_READ="" FAKE_REFUSE="" FAKE_LIST="" BOUND=37
+	FAKE_MOUNT_READ="" FAKE_REFUSE="" FAKE_LIST="" BOUND=$LONG_BOUND
 	FAKE_AUTHOR_LOGIN=ok FAKE_POLICY_READ=""
 }
 journal_says() { printf '%s\n' "$@" > "$STATE/journal"; }
@@ -241,18 +248,35 @@ run() {
 	cat "$W/stdout" "$W/stderr" "$WORK/result" "$RUN/outcome" "$W/kmsg" "$LOG"/* >> "$TMP/all-outputs" 2>/dev/null
 }
 
-# no_writers LABEL — no journal source, bound sleeper or health ask survives
-# the run, and the fifo is gone.
-no_writers() {
+# writers_left — what this run left alive: the case's journal source, this
+# run's bound sleeper (`sleep $LONG_BOUND`), a health ask through this run's
+# fake bao; empty when none is. Every one is this run's own, so a concurrent
+# run of the suite is never counted.
+writers_left() {
 	_jp=$(cat "$LOG/journal.pid" 2>/dev/null)
 	_alive=""
 	[ -n "$_jp" ] && kill -0 "$_jp" 2>/dev/null && _alive="journal source $_jp"
-	_sl=$(ps -eo args 2>/dev/null | grep -cx 'sleep 37' || true)
-	[ "$_sl" -gt 0 ] && _alive="$_alive; $_sl 'sleep 37' bound sleeper(s)"
+	_sl=$(ps -eo args 2>/dev/null | grep -cx "sleep $LONG_BOUND" || true)
+	[ "$_sl" -gt 0 ] && _alive="$_alive; $_sl 'sleep $LONG_BOUND' bound sleeper(s)"
 	_hs=$(ps -eo args 2>/dev/null | awk -v p="$BIN/bao read sys/health" 'index($0, p) && $1 != "awk"' | grep -c '' || true)
 	[ "$_hs" -gt 0 ] && _alive="$_alive; $_hs health ask(s)"
+	printf '%s' "$_alive"
+}
+# end_bound_sleepers — end every `sleep $LONG_BOUND`: only this run starts one.
+end_bound_sleepers() {
+	ps -eo pid=,args= 2>/dev/null | awk -v a="sleep $LONG_BOUND" '{ p = $1; $1 = ""; sub(/^ +/, ""); if ($0 == a) print p }' |
+		while IFS= read -r _p; do kill "$_p" 2>/dev/null; done
+}
+# no_writers LABEL — no journal source, bound sleeper or health ask survives
+# the run, and the fifo is gone.
+no_writers() {
+	_alive=$(writers_left)
 	ok "$1: no journal source, bound sleeper or health ask is left" "$(yes_if [ -z "$_alive" ])" "$_alive"
+	_jp=$(cat "$LOG/journal.pid" 2>/dev/null)
 	[ -n "$_jp" ] && kill "$_jp" 2>/dev/null
+	# A leaked bound sleeper is this run's alone: end it, so it fails this
+	# case and is not counted again by the next.
+	end_bound_sleepers
 	_fifo=$(ls -A "$WORK" 2>/dev/null | grep '^\.wait\.' || true)
 	ok "$1: the fifo is gone" "$(yes_if [ -z "$_fifo" ])" "left: $_fifo"
 }
@@ -322,7 +346,39 @@ EOF_CASES
 }
 
 # --- TC-805-17: the unseal wait ---------------------------------------------------
+# The leftover check's own controls (geekdojo/geekdojo-brain#1173). A bound
+# sleeper this run leaves fails it; another run's `sleep 37`, or a sleeper
+# from a concurrent run of this suite, does not.
+# execd PID ARGS — PID's argv reads ARGS, so ps sees the sleeper and not the
+# fork before its exec; at most 200 looks, so a sleeper that never starts
+# fails the control rather than hanging it.
+execd() {
+	_n=0
+	while [ "$_n" -lt 200 ]; do
+		[ "$(ps -o args= -p "$1" 2>/dev/null)" = "$2" ] && return 0
+		_n=$((_n + 1))
+	done
+	return 1
+}
+writers_left_controls() {
+	setup
+	end_bound_sleepers
+	sleep "$LONG_BOUND" & _own=$!
+	_up=$(yes_if execd "$_own" "sleep $LONG_BOUND")
+	_got=$(writers_left)
+	kill "$_own" 2>/dev/null; wait "$_own" 2>/dev/null
+	ok "TC-805-17 control: a bound sleeper this run leaves is caught" \
+		"$(yes_if eval '[ "$_up" = 0 ] && contains "1 '"'"'sleep $LONG_BOUND'"'"' bound sleeper(s)" "$_got"')" "up=$_up got: '$_got'"
+	sleep 37 & _f1=$!
+	sleep "37$_f1" & _f2=$!
+	_up=$(yes_if eval 'execd "$_f1" "sleep 37" && execd "$_f2" "sleep 37$_f1"')
+	_got=$(writers_left)
+	kill "$_f1" "$_f2" 2>/dev/null; wait "$_f1" "$_f2" 2>/dev/null
+	ok "TC-805-17 control: another run's bound sleeper is not counted" \
+		"$(yes_if eval '[ "$_up" = 0 ] && [ -z "$_got" ]')" "up=$_up got: '$_got'"
+}
 wait_cases() {
+	writers_left_controls
 	# The success line, at once (the replay case) and after a delay.
 	for delay in "" 1; do
 		setup; journal_says "$OK_LINE"; FAKE_JOURNAL_DELAY=$delay
