@@ -145,7 +145,7 @@ echo "post-fakeroot: /etc/shadow -> /var/lib/rasputin/console/shadow for $SOC (r
 # and it needs NO ordering at all — PID 1 reads it before the manager exists,
 # so before any generator, any unit and any journal line.
 #
-# systemd 258.7 (Buildroot 2026.08) still reads it unconditionally, now from
+# systemd 258.12 (Buildroot 2026.08.2) still reads it unconditionally, now from
 # clock_apply_epoch() in src/core/clock-warp.c, but no longer as an either/or:
 # since v257 PID 1 takes the LATEST of the compiled TIME_EPOCH, this file's
 # mtime and the mtime of /var/lib/systemd/timesync/clock (systemd NEWS, 257).
@@ -175,8 +175,8 @@ echo "post-fakeroot: /etc/shadow -> /var/lib/rasputin/console/shadow for $SOC (r
 #     option('clock-valid-range-usec-max', type : 'integer',
 #            value : 473364000000000, # 15 years
 #
-# (unchanged from v256.17 to v258.7), and neither Buildroot 2025.02.17 nor
-# 2026.08 — the pinned tag in scripts/init-buildroot.sh — passes that option or
+# (unchanged from v256.17 to v258.12), and neither Buildroot 2025.02.17 nor
+# 2026.08.2 — the pinned tag in scripts/init-buildroot.sh — passes that option or
 # -Dtime-epoch in package/systemd/systemd.mk, so the upstream default stands.
 # The clamp therefore fires only on a node whose clock is fifteen years past
 # the build date of the image it is running, which is a broken RTC and is

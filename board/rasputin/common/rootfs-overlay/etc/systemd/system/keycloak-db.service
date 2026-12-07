@@ -5,7 +5,8 @@
 # identity service starts this first, and stopping this stops the identity
 # service.
 # test/identity-unit-test.sh asserts every line here;
-# test/identity-unit-functional.sh runs it under real systemd 258.7.
+# test/identity-unit-functional.sh runs it under real systemd 258.11, the
+# nearest Fedora 43 build to the image's 258.12.
 [Unit]
 Description=Rasputin identity database
 # The data and every credential source are on the persistent partition.
