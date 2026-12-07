@@ -183,7 +183,7 @@ for a in aarch64 x86_64; do
 	row KEYCLOAK_SIGNER_FPR "$FPR"
 	_g=$(mk_var "$TMP/both.mk" KEYCLOAK_JRE_X64_TARBALL "$ARCH" "BR2_ARCH=$a" BR2_PACKAGE_TEMURIN_JRE=y HOSTARCH=x86_64 2>&1)
 	check "TC-971-06 $a KEYCLOAK_JRE_X64_TARBALL is the x64 JRE, whatever the target" \
-		"$(eq "$_g" OpenJDK25U-jre_x64_linux_hotspot_25.0.5_8.tar.gz)" "got: $_g"
+		"$(eq "$_g" OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz)" "got: $_g"
 	printf 'KEYCLOAK_JRE_X64_TARBALL=%s\n' "$_g" >> "$TMP/table-$a"
 done
 check "TC-971-06 the anchor is 40 hex characters" \

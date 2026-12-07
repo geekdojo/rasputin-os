@@ -210,7 +210,7 @@ done
 
 echo "── TC-969-12 CPE against NVD's Java SE 25 records"
 CPE=$(brmake -s --no-print-directory show-info | jq -r '."temurin-jre"."cpe-id"')
-check "TC-969-12 show-info's cpe-id" "$CPE" 'cpe:2.3:a:oracle:jre:25.0.5:-:*:*:*:*:*:*'
+check "TC-969-12 show-info's cpe-id" "$CPE" 'cpe:2.3:a:oracle:jre:25.0.5.1:-:*:*:*:*:*:*'
 # cpe_at VERSION [PRODUCT] — the show-info id with the version (and product)
 # replaced, so every case below is Buildroot's own id but for that field.
 cpe_at() { printf '%s\n' "$CPE" | awk -F: -v OFS=: -v v="$1" -v p="${2:-}" '{ $6 = v; if (p != "") $5 = p; print }'; }

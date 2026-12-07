@@ -18,7 +18,7 @@
 #
 # HOW THE HASHES IN temurin-jre.hash ARE TAKEN. Never from a download alone:
 # only from a tarball whose Adoptium signature verified. V is the version
-# (25.0.5+8), F the file version (25.0.5_8), M the major (25). The anchor is
+# (25.0.5.1+2), F the file version (25.0.5.1_2), M the major (25). The anchor is
 # Adoptium's signing key, whose fingerprint adoptium.net publishes
 # (adoptium.net/news/2022/07/gpg-signed-releases/) and which
 # TEMURIN_JRE_ADOPTIUM_SIGNER_FPR records. In an empty scratch dir, for each of
@@ -49,10 +49,10 @@
 #
 ################################################################################
 
-TEMURIN_JRE_VERSION = 25.0.5+8
+TEMURIN_JRE_VERSION = 25.0.5.1+2
 # The host variant is pinned to the same release, never its own.
 HOST_TEMURIN_JRE_VERSION = $(TEMURIN_JRE_VERSION)
-# Adoptium's file names write the build separator as "_" (25.0.5_8).
+# Adoptium's file names write the build separator as "_" (25.0.5.1_2).
 TEMURIN_JRE_FILE_VERSION = $(subst +,_,$(TEMURIN_JRE_VERSION))
 TEMURIN_JRE_VERSION_MAJOR = $(firstword $(subst ., ,$(TEMURIN_JRE_VERSION)))
 TEMURIN_JRE_SITE = https://github.com/adoptium/temurin$(TEMURIN_JRE_VERSION_MAJOR)-binaries/releases/download/jdk-$(subst +,%2B,$(TEMURIN_JRE_VERSION))
