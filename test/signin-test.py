@@ -695,9 +695,9 @@ class LegacyCase(unittest.TestCase):
         self.state = state_dir(self)
         self.outputs = []
 
-    def legacy(self, verb, ca=None, base=None):
+    def legacy(self, verb, ca=None, base=None, extra=()):
         code, out, err = run([verb, "--name", "smoke-operator", "--base", base or self.api.base, "--state",
-                              self.state, "--ca", ca or pki()["ca"], "--timeout", "5"],
+                              self.state, "--ca", ca or pki()["ca"], "--timeout", "5", *extra],
                              opener_factory=signin.https_opener)
         self.outputs.append(out + err)
         self.assertRegex(out, LINE)
@@ -775,6 +775,87 @@ class LegacyVerbs(LegacyCase):
             body = [ln.strip() for ln in f if not ln.startswith("-----")]
         self.assertTrue(set(body) <= set(needles))
         self.assertEqual([n for n in needles if n in "".join(self.outputs)], [])
+
+
+class LegacyJar(LegacyCase):
+    """geekdojo/geekdojo-brain#1018: legacy-register and legacy-sign-in take
+    the Keycloak verbs' --jar, so curl -b can carry the old console's
+    session for the update walk's backups, stages and deploys."""
+
+    def jar_rows(self, path):
+        self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600)
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        self.assertEqual(lines[0], "# Netscape HTTP Cookie File")
+        return [ln.split("\t") for ln in lines[1:]]
+
+    def assert_session_jar(self, path):
+        rows = self.jar_rows(path)
+        self.assertEqual({r[0].removeprefix("#HttpOnly_") for r in rows}, {"127.0.0.1"})
+        sessions = [r for r in rows if r[5] == "rasputin-session"]
+        self.assertEqual(len(sessions), 1, rows)
+        row = sessions[0]
+        self.assertTrue(row[0].startswith("#HttpOnly_"))
+        self.assertEqual((row[2], row[3]), ("/", "TRUE"))
+        self.assertEqual(self.api.sessions.get(row[6]), "smoke-operator", "the jar's session is not the console's")
+
+    def test_legacy_register_writes_the_session_jar(self):
+        jar = os.path.join(state_dir(self), "old.jar")
+        code, out = self.legacy("legacy-register", extra=("--jar", jar))
+        self.assertEqual(code, 0, out)
+        self.assert_session_jar(jar)
+
+    def test_legacy_sign_in_writes_the_session_jar(self):
+        jar = os.path.join(state_dir(self), "old.jar")
+        self.assertEqual(self.legacy("legacy-register")[0], 0)
+        code, out = self.legacy("legacy-sign-in", extra=("--jar", jar))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "signin legacy-sign-in PASS smoke-operator signed in\n")
+        self.assert_session_jar(jar)
+        # The jar holds the session sign-in made, not register's.
+        self.assertEqual(len(self.api.sessions), 2)
+
+    def test_an_existing_file_or_link_is_refused_before_the_flow(self):
+        d = state_dir(self)
+        existing = os.path.join(d, "existing.jar")
+        with open(existing, "w") as f:
+            f.write("keep me\n")
+        target = os.path.join(d, "target")
+        with open(target, "w") as f:
+            f.write("target\n")
+        link = os.path.join(d, "link.jar")
+        os.symlink(target, link)
+        for path in (existing, link):
+            with self.subTest(verb="legacy-register", path=os.path.basename(path)):
+                code, out = self.legacy("legacy-register", extra=("--jar", path))
+                self.assertEqual(code, 2, out)
+                self.assertIn("already exists", out)
+                self.assertEqual(self.api.users, {}, "legacy-register ran before the jar was refused")
+        self.assertEqual(self.legacy("legacy-register")[0], 0)
+        sessions = dict(self.api.sessions)
+        for path in (existing, link):
+            with self.subTest(verb="legacy-sign-in", path=os.path.basename(path)):
+                code, out = self.legacy("legacy-sign-in", extra=("--jar", path))
+                self.assertEqual(code, 2, out)
+                self.assertIn("already exists", out)
+                self.assertEqual(self.api.sessions, sessions, "legacy-sign-in ran before the jar was refused")
+        with open(existing) as f:
+            self.assertEqual(f.read(), "keep me\n")
+        with open(target) as f:
+            self.assertEqual(f.read(), "target\n")
+
+    def test_a_failed_verb_writes_no_jar(self):
+        d = state_dir(self)
+        self.api.routes_404 = True
+        code, out = self.legacy("legacy-register", extra=("--jar", os.path.join(d, "r.jar")))
+        self.assertEqual(code, 1, out)
+        self.assertFalse(os.path.lexists(os.path.join(d, "r.jar")))
+        self.api.routes_404 = False
+        self.assertEqual(self.legacy("legacy-register")[0], 0)
+        self.api.login_finish_status = 401
+        code, out = self.legacy("legacy-sign-in", extra=("--jar", os.path.join(d, "s.jar")))
+        self.assertEqual(code, 1, out)
+        self.assertFalse(os.path.lexists(os.path.join(d, "s.jar")))
 
 
 class BridgeVerb(LegacyCase):
