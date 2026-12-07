@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the seal-key oneshot, rasputin-seal-key.service, against
-# REAL systemd 258.7 as PID 1 (the release Buildroot 2026.08 builds into the
+# REAL systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the
 # image), with the shipped units and one docker volume standing in for the
 # persistent partition across four separate containers, one per boot
 # (geekdojo/geekdojo-brain#803).
@@ -60,7 +60,7 @@ SCRIPT="$OVERLAY/usr/lib/rasputin/seal-key/rasputin-seal-key.sh"
 # The log and record helpers the script sources (geekdojo/geekdojo-brain#804).
 OUTCOME_LIB="$OVERLAY/usr/lib/rasputin/outcome/outcome.sh"
 TMPFILES="$OVERLAY/usr/lib/tmpfiles.d/rasputin.conf"
-BASE=rasputin-seal-key-functional:f43-systemd-258.7
+BASE=rasputin-seal-key-functional:f43-systemd-258.11
 IMAGE=rasputin-seal-key-functional:boot
 CTR_DEADLINE="${SEAL_KEY_TEST_DEADLINE:-90}"
 V=/var/lib/rasputin

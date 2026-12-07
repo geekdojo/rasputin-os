@@ -33,6 +33,10 @@ sets the leased address as the preferred source of its DHCP routes, so
 the unicast REQUEST still leaves from the leased address. The networkd
 integration test upstream adds (test_dhcp_client_renew_nak) is not
 carried.
+
+Carried unchanged to systemd 258.12 (Buildroot 2026.08.2,
+geekdojo/rasputin-os#251): 258.12 still binds the socket to the leased
+address in client_enter_bound_now(), and the hunk applies as it is.
 Signed-off-by: Geekdojo <bryce@geekdojo.com>
 Upstream: https://github.com/systemd/systemd/commit/a36c078fa1fd0a40097f97b23560eb8a1266ceb6
 ---

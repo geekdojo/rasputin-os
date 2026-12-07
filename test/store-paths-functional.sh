@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the secrets store's persistent paths, against REAL
-# systemd-tmpfiles 258.7, the version Buildroot 2026.08 builds into the image,
+# systemd-tmpfiles 258.11, the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image,
 # and the real at-rest audit, both run as root over the files the overlay ships.
 # geekdojo/geekdojo-brain#754.
 #
@@ -21,7 +21,7 @@
 #
 # Scenarios, all in one container:
 #   0  the test fails closed: no docker is a failure naming docker, and an image
-#      whose systemd is not 258.7 is refused (TC-754-17)
+#      whose systemd is not 258.11 is refused (TC-754-17)
 #   1  from empty: every directory at its declared mode and ids, and the real
 #      audit over the shipped store rows says PASS (TC-754-14)
 #   2  an existing install: wrong owners and widened modes are refused by the
@@ -42,7 +42,7 @@ OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
 TMPFILES="$OVERLAY/usr/lib/tmpfiles.d/rasputin.conf"
 INVENTORY="$OVERLAY/usr/lib/rasputin/atrest/inventory"
 AUDIT="$OVERLAY/usr/lib/rasputin/atrest/rasputin-atrest-audit.sh"
-IMAGE=rasputin-store-paths-functional:f43-systemd-258.7
+IMAGE=rasputin-store-paths-functional:f43-systemd-258.11
 
 for f in "$TMPFILES" "$INVENTORY" "$AUDIT"; do
 	[ -f "$f" ] || { echo "The file $f is missing." >&2; exit 2; }
@@ -80,7 +80,7 @@ check "with no docker nothing reports success or a skip" \
 
 . "$ROOT/test/lib/f43-systemd.sh"
 f43_systemd_image "$IMAGE" || exit 1
-# The base image this one is built from has no systemd 258.7, so the version
+# The base image this one is built from has no systemd 258.11, so the version
 # check must refuse it.
 out=$(f43_systemd_is_pinned fedora:43); rc=$?
 check "an image whose systemd is not $F43_SYSTEMD_VERSION is refused" "$(yes_if [ "$rc" -ne 0 ])" "$out"

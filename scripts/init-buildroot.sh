@@ -14,7 +14,7 @@ set -euo pipefail
 # cache key hashes this file, so it rolls over on its own) and run the full
 # bench regression before shipping.
 BR_REPO="https://gitlab.com/buildroot.org/buildroot.git"
-BR_TAG="2026.08.1"  # Buildroot 2026.08.1 (point release, tagged 2026-10-22)
+BR_TAG="2026.08.2"  # Buildroot 2026.08.2 (point release, tagged 2026-11-17)
 
 cd "$(dirname "$0")/.."
 

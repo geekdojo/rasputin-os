@@ -2,8 +2,8 @@
 # Functional test for the identity service's units, keycloak.service and
 # keycloak-db.service, keycloak.service's hooks (geekdojo/geekdojo-brain#973),
 # and the configuration the image bakes for them (geekdojo/geekdojo-brain#974,
-# Identity 2.6), against REAL systemd 258.7 as PID 1 (the
-# release Buildroot 2026.08 builds into the image) with the REAL pinned
+# Identity 2.6), against REAL systemd 258.11 as PID 1 (the
+# nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image) with the REAL pinned
 # Keycloak and Java runtime, each downloaded for this machine's architecture
 # and checked against its package's .hash file, and Keycloak built with the
 # pinned api tarball's identity/keycloak-build.conf as package/keycloak builds
@@ -178,7 +178,7 @@ HOOK_REL=usr/lib/rasputin/identity/rasputin-keycloak-hooks.sh
 ID_REL=usr/lib/rasputin/identity
 KCPKG="$ROOT/package/keycloak"
 JREPKG="$ROOT/package/temurin-jre"
-BASE=rasputin-identity-unit-functional:f43-systemd-258.7
+BASE=rasputin-identity-unit-functional:f43-systemd-258.11
 IMAGE=rasputin-identity-unit-functional:harness
 CTR_DEADLINE="${IDENTITY_UNIT_TEST_DEADLINE:-300}"
 V=/var/lib/rasputin

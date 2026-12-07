@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the console root password's arrangement on this image,
-# against REAL systemd-tmpfiles 258.7 — the version Buildroot 2026.08
+# against REAL systemd-tmpfiles 258.11 — the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2
 # builds into the image — and the real tmpfiles.d line and helper from the
 # rootfs overlay. geekdojo/geekdojo-brain#546.
 #
@@ -44,13 +44,14 @@ set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
-IMAGE=rasputin-console-shadow-functional:f43-systemd-258.7
+IMAGE=rasputin-console-shadow-functional:f43-systemd-258.11
 
 command -v docker >/dev/null 2>&1 || { echo "docker not found - this test needs docker"; exit 1; }
 
 . "$ROOT/test/lib/checks.sh"
 
-# Fedora 43 shipped systemd 258.7, the same release as the image, so what
+# Fedora 43's systemd 258.11 is the nearest build to the image's 258.12
+# (Fedora 43 never built 258.12; a stated gap), so what
 # systemd-tmpfiles does with this line here is what it does on a node.
 # test/lib/f43-systemd.sh builds it and refuses any other systemd.
 . "$ROOT/test/lib/f43-systemd.sh"

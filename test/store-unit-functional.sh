@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the secrets store's unit, openbao.service, against REAL
-# systemd 258.7 as PID 1 (the release Buildroot 2026.08 builds into the image)
+# systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image)
 # and the REAL pinned bao, downloaded for this machine's architecture and
 # checked against package/openbao/openbao.hash (geekdojo/geekdojo-brain#755),
 # running the image's own main config, openbao.hcl, and self-init config,
@@ -208,7 +208,7 @@ APIPKG="$ROOT/package/rasputin-api"
 POSTBUILD="$ROOT/board/rasputin/common/post-build.sh"
 PKG="$ROOT/package/openbao"
 TLS_REFUSAL="$ROOT/test/lib/tls-refusal.sh"
-IMAGE=rasputin-store-unit-functional:f43-systemd-258.7
+IMAGE=rasputin-store-unit-functional:f43-systemd-258.11
 CTR_DEADLINE="${STORE_UNIT_TEST_DEADLINE:-60}"
 V=/var/lib/rasputin
 CREDS=/run/credentials/openbao.service
@@ -349,7 +349,7 @@ check "TC-804-18 with no init.json the test exits non-zero" "$(yes_if [ "$rc" -n
 check "TC-804-18 with no init.json the message names the missing config" "$(yes_if contains 'init.json is missing' "$out")" "$out"
 check "TC-804-18 with no init.json nothing reports success or a skip" "$(yes_if neither passed skip "$out")" "$out"
 printf '         it said: %s\n' "$out"
-# The 258.7 pin refusal is f43_systemd_is_pinned, shown by
+# The 258.11 pin refusal is f43_systemd_is_pinned, shown by
 # test/store-paths-functional.sh (TC-754-17).
 
 # --- the test PKI (TEST HARNESS: stands in for the CA and leaf the api mints) ---
