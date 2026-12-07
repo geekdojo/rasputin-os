@@ -46,15 +46,14 @@
 #
 # WHY THIS VALUE
 #
-# 2026.11.4-dev.227 is the firewall dev build of the 2026.11.4 dev chain cut
-# from control-plane main 1dac25e5 for geekdojo/geekdojo-brain#950 (Identity
-# step 5), built from firewall main 1a786a39 (rasputin-openwrt-firewall PR
-# #155, release run 47741490342). It carries agent 2026.11.4-dev.243 -- the
-# control-plane dev release this OS pins (CP main 1dac25e5, after
-# control-plane PRs #530, #624 to #626 and #633 to #640) -- with the Snort
-# rules pin 08b11a25 unchanged and the rolling OpenWrt 25.12.6 feed. Dev
-# bakes dev. The
-# previous pin was 2026.11.4-dev.226.
+# 2026.11.4-dev.228 is the firewall dev build of the 2026.11.4 dev chain cut
+# from control-plane main 2ee430d0 for geekdojo/geekdojo-brain#1173, built
+# from firewall main c131a26d (rasputin-openwrt-firewall PR #156, release run
+# 47762347149). It carries agent 2026.11.4-dev.244 -- the control-plane dev
+# release this OS pins (CP main 2ee430d0, after control-plane PR #641; no
+# agent change since dev.243) -- with the Snort rules pin 08b11a25 unchanged
+# and the rolling OpenWrt 25.12.6 feed. Dev bakes dev. The previous pin was
+# 2026.11.4-dev.227.
 #
 # History: 2026.09.4-dev.127 was the first pin -- the FIRST firewall release
 # that publishes manifest.json.sig (dev.126 and earlier ship no sig asset).
@@ -93,6 +92,7 @@
 # On the 2026.11.3 dev line: dev.217 (OS dev.393), dev.218 (OS dev.394).
 # 2026.11.3 (stable) was the pin of the 2026.11.3 stable OS.
 # On the 2026.11.4 dev line: dev.222 (OS dev.406), dev.223 (OS dev.407),
-# dev.224 (OS dev.408), dev.225 (OS dev.410), dev.226 (OS dev.411).
+# dev.224 (OS dev.408), dev.225 (OS dev.410), dev.226 (OS dev.411),
+# dev.227 (OS dev.412).
 #
-2026.11.4-dev.227
+2026.11.4-dev.228
