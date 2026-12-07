@@ -91,9 +91,9 @@ map_row() {
 }
 
 PIN=$(mk_var "$MK" TEMURIN_JRE_VERSION) || { echo "FAIL — Could not read the pin, so nothing below has anything to compare against."; exit 1; }
-check "the pin" "$PIN" "25.0.5+8"
-FV=25.0.5_8
-SITE="https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5%2B8"
+check "the pin" "$PIN" "25.0.5.1+2"
+FV=25.0.5.1_2
+SITE="https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2"
 AARCH64_TGZ="OpenJDK25U-jre_aarch64_linux_hotspot_${FV}.tar.gz"
 X64_TGZ="OpenJDK25U-jre_x64_linux_hotspot_${FV}.tar.gz"
 SRC_TGZ="OpenJDK25U-jdk-sources_${FV}.tar.gz"
