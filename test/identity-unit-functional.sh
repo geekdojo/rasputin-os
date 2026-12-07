@@ -1366,27 +1366,30 @@ db_start() {
 	wait_for "$DB is active" "[ \"\$(systemctl show -P ActiveState $DB)\" = active ]"
 }
 db_stop() { inside "systemctl stop $KC $DB" >/dev/null 2>&1; }
-# stage_restore — TEST HARNESS for the api's staging (#1006): a cold copy of
-# the data, the database stopped, under restore-pending/identity/data as root,
-# directories 0700 and files 0600, with the pin's keycloak-version.
+COLD=/harness/tc1007-cold
+# stage_restore — TEST HARNESS for the api's staging (#1006): the cold copy
+# COLD, taken with the database stopped, under restore-pending/identity/data
+# as root, directories 0700 and files 0600, with the pin's keycloak-version.
 stage_restore() {
-	inside "rm -rf $V/restore-pending $RA && install -d -m 0700 $V/restore-pending $RP && cp -a $IDB/data $RP/data \
+	inside "rm -rf $V/restore-pending $RA && install -d -m 0700 $V/restore-pending $RP && mv $COLD $RP/data \
 		&& chown -R 0:0 $RP/data && find $RP/data -type d -exec chmod 0700 {} + && find $RP/data -type f -exec chmod 0600 {} + \
 		&& printf '%s\n' $KC_VERSION >$RP/keycloak-version && chmod 0600 $RP/keycloak-version" \
 		|| { echo "FAILED: the identity restore could not be staged."; exit 1; }
 }
-# backup_then_live — the probe row reads backup in a staged cold copy, then
-# live in the live data; the database left stopped.
+# backup_then_live — the probe row reads backup in a cold copy, then live in
+# the live data, and only then is the copy staged: a start with the restore
+# staged applies it. The database is left stopped.
 backup_then_live() {
 	db_start
 	out=$(psql_kc "CREATE TABLE IF NOT EXISTS tc1007_probe (v text); DELETE FROM tc1007_probe; INSERT INTO tc1007_probe VALUES ('backup')")
 	check "$1 harness: the probe row reads backup (got '$(probe)')" "$(yes_if [ "$(probe)" = backup ])" "$out"
 	db_stop
-	stage_restore
+	inside "rm -rf $COLD && cp -a $IDB/data $COLD" || { echo "FAILED: the cold copy could not be taken."; exit 1; }
 	db_start
 	psql_kc "UPDATE tc1007_probe SET v = 'live'" >/dev/null
 	check "$1 harness: the live probe row reads live (got '$(probe)')" "$(yes_if [ "$(probe)" = live ])"
 	db_stop
+	stage_restore
 }
 # line_no CURSOR PATTERN — the number of the first line of $DB's journal
 # after CURSOR holding PATTERN (fixed string), or 0.
