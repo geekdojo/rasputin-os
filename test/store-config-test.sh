@@ -334,10 +334,18 @@ sys/config/auditing/request-headers/x-rasputin-job-id' ])" "got: $(printf '%s' "
 	done
 	_items=$(grep -v -e '^#' -e '^[[:space:]]*$' "$_pt" 2>/dev/null || true)
 	_tab=$(printf '\t')
-	check "TC-805-24 TC-1084-33 the shipped provision.tsv holds exactly #1084's engine, policy and role" \
+	# TC-1173-22: #1084's three items, then #1173's policy and role for the
+	# identity that sets case_sensitive_alias on auth/cert, in this order.
+	check "TC-805-24 TC-1084-33 TC-1173-22 the shipped provision.tsv holds exactly #1084's engine, policy and role, then #1173's rasputin-app-cert-tune policy and role" \
 		"$(yes_if eval '[ -f "$_pt" ] && [ "$_items" = "engine${_tab}rasputin-app-keys${_tab}transit
 policy${_tab}rasputin-app-keys
-role${_tab}rasputin-app-keys${_tab}rasputin-app-keys" ]')" "entries: $(printf '%s' "$_items" | tr '\n' '|')"
+role${_tab}rasputin-app-keys${_tab}rasputin-app-keys
+policy${_tab}rasputin-app-cert-tune
+role${_tab}rasputin-app-cert-tune${_tab}rasputin-app-cert-tune" ]')" "entries: $(printf '%s' "$_items" | tr '\n' '|')"
+	_cth=$(grep -c -e '^# This release adds the identity rasputin-app-cert-tune: its policy and its$' \
+		-e '^# cert role (geekdojo/geekdojo-brain#1173)\. ' -e 'case_sensitive_alias=true on the store'"'"'s auth/cert mount' "$_pt" 2>/dev/null || true)
+	check "TC-1173-22 provision.tsv's header names the identity rasputin-app-cert-tune, its issue and what it sets" \
+		"$(yes_if [ "$_cth" = 3 ])" "found ${_cth:-0} of the 3 lines in $_pt"
 	_stray=$(jq -r --arg ca "$CA_PATH" '[.. | objects | select(.eval_source? == "file") | .path | select((startswith("/usr/share/rasputin/openbao-policy/") or . == $ca) | not)] | join(",")' "$J" 2>&1)
 	check "TC-804-13 every file source is under /usr/share/rasputin/openbao-policy/ or is the store CA credential" \
 		"$(yes_if [ -z "$_stray" ])" "outside: $_stray"
@@ -504,6 +512,11 @@ tree; jqedit "$T/$INIT_REL" "$(api_role '.token_policies = ["rasputin-api", "ras
 	&& refused 'the api role binding rasputin-bindable' 'rasputin-bindable is bound by no init.json role' 'auth/cert/certs/rasputin-api'
 tree; edit "$T/$REL_OVERLAY/etc/rasputin/openbao/provision.tsv" append 'mount	rasputin-rel-x' \
 	&& refused 'an extra entry in the shipped provision.tsv' "the shipped provision.tsv holds exactly #1084's" 'rasputin-rel-x'
+# TC-1173-22: the cert-tune role missing, and its header line removed.
+tree; edit "$T/$REL_OVERLAY/etc/rasputin/openbao/provision.tsv" 'replace:role	rasputin-app-cert-tune	rasputin-app-cert-tune' '' \
+	&& refused 'TC-1173-22 the rasputin-app-cert-tune role missing from the shipped provision.tsv' "the shipped provision.tsv holds exactly #1084's"
+tree; edit "$T/$REL_OVERLAY/etc/rasputin/openbao/provision.tsv" 'replace:# This release adds the identity rasputin-app-cert-tune: its policy and its' '' \
+	&& refused "TC-1173-22 provision.tsv's header without the line naming rasputin-app-cert-tune" "header names the identity rasputin-app-cert-tune" 'found 2 of the 3'
 # TC-1084-33: the author's role widened, a second binder, and an extra request.
 author_role() { printf '(.initialize[] | .auth? // empty | .request[] | ."role-rasputin-author"? // empty | .data) |= (%s)' "$1"; }
 tree; jqedit "$T/$INIT_REL" "$(author_role '.token_policies = ["rasputin-author", "rasputin-bindable"]')" \

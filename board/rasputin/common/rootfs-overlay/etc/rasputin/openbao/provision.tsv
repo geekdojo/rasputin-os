@@ -42,8 +42,15 @@
 # forward to this release's init.json (geekdojo/geekdojo-brain#1132), and the
 # next start adds these items through the author it now has.
 #
-# This release adds the api's app-key engine, its policy and its role
+# Release 2026.11.3 added the api's app-key engine, its policy and its role
 # (geekdojo/geekdojo-brain#1084).
 engine	rasputin-app-keys	transit
 policy	rasputin-app-keys
 role	rasputin-app-keys	rasputin-app-keys
+#
+# This release adds the identity rasputin-app-cert-tune: its policy and its
+# cert role (geekdojo/geekdojo-brain#1173). The api signs in with it for one
+# thing only, to set case_sensitive_alias=true on the store's auth/cert mount
+# (sys/mounts/auth/cert/tune, that one parameter, only to true).
+policy	rasputin-app-cert-tune
+role	rasputin-app-cert-tune	rasputin-app-cert-tune
