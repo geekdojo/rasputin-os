@@ -100,7 +100,7 @@ fi
 #   - under systemd's own backward clamp, which resets the clock to
 #     /usr/lib/clock-epoch once it is more than clock-valid-range-usec-max
 #     ahead — 15 years by default (systemd meson_options.txt, the same at
-#     v256.17 and v258.7; neither Buildroot 2025.02.17 nor 2026.08 overrides
+#     v256.17, v258.7 and v258.12; neither Buildroot 2025.02.17 nor 2026.08.2 overrides
 #     it). A ceiling above that could never fire;
 #   - over the longest plausible life of a node still running ONE image. The
 #     hardware's service life is on the order of five to eight years and a node

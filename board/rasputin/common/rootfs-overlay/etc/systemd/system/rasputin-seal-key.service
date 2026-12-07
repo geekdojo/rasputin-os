@@ -2,7 +2,8 @@
 # neither a key nor store data (geekdojo/geekdojo-brain#803; ADR-0010 S10,
 # S12). The script header is the contract: the four outcomes, the record file,
 # the gate and the exit statuses. test/seal-key-test.sh asserts every line
-# here; test/seal-key-functional.sh runs it under real systemd 258.7.
+# here; test/seal-key-functional.sh runs it under real systemd 258.11, the
+# nearest Fedora 43 build to the image's 258.12.
 [Unit]
 Description=Create the secrets store's seal key once, or refuse when store data has no key
 # firstboot writes the role marker below. On later boots it is

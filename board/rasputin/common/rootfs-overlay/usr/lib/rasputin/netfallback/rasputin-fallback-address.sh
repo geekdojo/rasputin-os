@@ -32,7 +32,7 @@
 #
 # THE FACT everything keys on: networkd writes /run/systemd/netif/leases/<ifindex>
 # while it holds a DHCPv4 lease on a link, and unlinks it when the lease goes
-# (systemd 258.7, the version Buildroot 2026.08 ships, and 256.17 before it:
+# (systemd 258.12, the version Buildroot 2026.08.2 ships, and 258.7 and 256.17 before it:
 # link_save() in src/network/networkd-state-file.c). The write is atomic -- a
 # dot-prefixed temp file renamed into place -- so "a non-dot file exists in
 # that directory" is exactly "networkd holds a lease". In this image only the
