@@ -51,8 +51,9 @@
 # step 5), built from firewall main 1a786a39 (rasputin-openwrt-firewall PR
 # #155, release run 47741490342). It carries agent 2026.11.4-dev.243 -- the
 # control-plane dev release this OS pins (CP main 1dac25e5, after
-# control-plane PRs #530 and #624 to #640) -- with the Snort rules pin
-# 08b11a25 unchanged and the rolling OpenWrt 25.12.6 feed. Dev bakes dev. The
+# control-plane PRs #530, #624 to #626 and #633 to #640) -- with the Snort
+# rules pin 08b11a25 unchanged and the rolling OpenWrt 25.12.6 feed. Dev
+# bakes dev. The
 # previous pin was 2026.11.4-dev.226.
 #
 # History: 2026.09.4-dev.127 was the first pin -- the FIRST firewall release
