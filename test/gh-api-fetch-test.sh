@@ -49,7 +49,7 @@ run() {
 	: >"$TMP/args"
 	rm -f "$TMP/count"
 	PATH="$TMP/bin:$PATH" FAKE_FAILS=$fails_ FAKE_BODY=$body_ FAKE_COUNT="$TMP/count" \
-		FAKE_ARGS="$TMP/args" GH_FETCH_DELAY=0 "$sh_" "$SCRIPT" "$@" 2>"$TMP/err"
+		FAKE_ARGS="$TMP/args" "$sh_" "$SCRIPT" "$@" 2>"$TMP/err"
 	rc=$?
 }
 calls() { cat "$TMP/count" 2>/dev/null || echo 0; }
@@ -70,19 +70,19 @@ for sh in ${TEST_SHELLS:-sh}; do
 		&& [ "$(leftovers)" = 0 ] \
 		&& ok "$sh: two cancelled streams then success keeps only the good response" \
 		|| bad "$sh: retry recovery (rc=$rc, calls=$(calls), file=$(cat "$TMP/out/r.json" 2>/dev/null))"
-	grep -q 'attempt 1 of 3' "$TMP/err" && grep -q 'attempt 2 of 3' "$TMP/err" \
-		&& ok "$sh: each retry is logged" || bad "$sh: retry log: $(cat "$TMP/err")"
+	grep -q '^::warning::Fetching gh api x failed (attempt 1 of 3)' "$TMP/err" && grep -q '^::warning::.*(attempt 2 of 3)' "$TMP/err" \
+		&& ok "$sh: each retry is logged as a warning" || bad "$sh: retry log: $(cat "$TMP/err")"
 
 	run "$sh" 3 '{"a":3}' "$TMP/out/r.json" x
 	[ "$rc" -eq 1 ] && [ ! -e "$TMP/out/r.json" ] && [ "$(calls)" = 3 ] && [ "$(leftovers)" = 0 ] \
-		&& grep -q '^::error::gh api x failed 3 times' "$TMP/err" \
+		&& grep -q '^::error::Fetching gh api x failed 3 times' "$TMP/err" \
 		&& ok "$sh: three failures exit 1, save nothing and leave no temporary file" \
 		|| bad "$sh: exhausted (rc=$rc, calls=$(calls), leftovers=$(leftovers))"
 
 	rm -f "$TMP/count"; : >"$TMP/args"
 	echo stale >"$TMP/stale.json"
 	PATH="$TMP/bin:$PATH" FAKE_FAILS=9 FAKE_BODY=x FAKE_COUNT="$TMP/count" FAKE_ARGS="$TMP/args" \
-		GH_FETCH_DELAY=0 "$sh" "$SCRIPT" "$TMP/stale.json" x 2>/dev/null
+		"$sh" "$SCRIPT" "$TMP/stale.json" x 2>/dev/null
 	[ ! -e "$TMP/stale.json" ] && ok "$sh: a failed fetch removes an earlier file at <out>" \
 		|| bad "$sh: stale <out> survived a failed fetch"
 
@@ -105,10 +105,6 @@ for sh in ${TEST_SHELLS:-sh}; do
 	run "$sh" 0 x "$TMP/out/a.json"
 	[ "$rc" -eq 2 ] && [ "$(calls)" = 0 ] && ok "$sh: no gh arguments is a usage error" \
 		|| bad "$sh: missing args (rc=$rc)"
-	PATH="$TMP/bin:$PATH" GH_FETCH_ATTEMPTS=0 "$sh" "$SCRIPT" "$TMP/out/a.json" x 2>/dev/null
-	[ $? -eq 2 ] && ok "$sh: GH_FETCH_ATTEMPTS=0 is refused" || bad "$sh: attempts=0 accepted"
-	PATH="$TMP/bin:$PATH" GH_FETCH_DELAY=1s "$sh" "$SCRIPT" "$TMP/out/a.json" x 2>/dev/null
-	[ $? -eq 2 ] && ok "$sh: a non-numeric GH_FETCH_DELAY is refused" || bad "$sh: delay=1s accepted"
 done
 
 # The workflow: every upstream gh api call goes through the script, and no

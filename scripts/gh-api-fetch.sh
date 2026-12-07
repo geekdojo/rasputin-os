@@ -14,8 +14,8 @@
 # ("stream error: stream ID 1; CANCEL; received from peer"), which failed the
 # whole watch step (runs 42667326001 and 47711306541); the same commit was
 # green minutes earlier. A cancelled stream is transient, so the call is tried
-# up to GH_FETCH_ATTEMPTS times (default 3), GH_FETCH_DELAY seconds apart
-# (default 5).
+# up to three times. The next attempt is started by the failed one's exit
+# status, never by a timer (ARCH-FACTS), as scripts/fetch-vendored.sh does.
 #
 # Each attempt writes to a temporary file beside <out>, and only a complete,
 # successful attempt is moved into place, so a page list cut off part way is
@@ -39,10 +39,7 @@ fi
 out=$1
 shift
 
-attempts=${GH_FETCH_ATTEMPTS:-3}
-delay=${GH_FETCH_DELAY:-5}
-case $attempts in '' | *[!0-9]* | 0) echo "gh-api-fetch.sh: GH_FETCH_ATTEMPTS must be a positive integer" >&2; exit 2 ;; esac
-case $delay in '' | *[!0-9]*) echo "gh-api-fetch.sh: GH_FETCH_DELAY must be a whole number of seconds" >&2; exit 2 ;; esac
+attempts=3
 
 dir=$(dirname -- "$out")
 raw=$(mktemp "$dir/.gh-api-fetch.XXXXXX") || exit 1
@@ -61,10 +58,9 @@ while :; do
 		fi
 	fi
 	if [ "$n" -ge "$attempts" ]; then
-		echo "::error::gh api $* failed $attempts times; nothing was saved to $out." >&2
+		echo "::error::Fetching gh api $* failed $attempts times; nothing was saved to $out." >&2
 		exit 1
 	fi
-	echo "gh api $* failed (attempt $n of $attempts); retrying in ${delay}s." >&2
+	echo "::warning::Fetching gh api $* failed (attempt $n of $attempts); retrying." >&2
 	n=$((n + 1))
-	sleep "$delay"
 done
