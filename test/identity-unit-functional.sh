@@ -96,6 +96,18 @@
 #       concurrent user searches after recovery hit a dead connection (the
 #       control, TC-1156-05); with the shipped file, 24 of 24 answer 200
 #       (TC-1156-06)
+#   Identity 5.4's restore step (geekdojo/geekdojo-brain#1007):
+#   47  a cold copy of the data staged as a restore, the live data changed,
+#       then the database started: the step swaps the copy in, owned 992:992,
+#       and writes applied 0600 0:0 before the version gate's current line
+#       and PostgreSQL's ready line; the init gate records untouched, the
+#       live marker holds the staged version, and the backup's row is read.
+#       Restarts with the restore still pending, and after it is renamed to
+#       restore-applied/, change nothing and log no line of the step
+#       (TC-1007-15, TC-1007-16)
+#   48  the state between the step's two renames, then tmpfiles' empty data:
+#       the next start finishes the swap and the backup's row is read
+#       (TC-1007-17)
 #   Identity 5.6's version gate (geekdojo/geekdojo-brain#1009, CI TS-30),
 #   last because they swap /usr/lib/keycloak for the previous release,
 #   26.7.5, checked against test/fixtures/keycloak-previous.hash:
@@ -146,6 +158,12 @@
 #     quarkus.properties line background-validation-interval=0, so Agroal's
 #     2-minute sweep cannot heal the pool inside the window; the kill of one
 #     backend, standing in for a backend crash;
+#   * scenarios 47 and 48: a probe table written through psql, a cold copy
+#     of the data staged under restore-pending/identity/ as root at 0700 and
+#     0600 with the pin's keycloak-version, standing in for the api's staging
+#     (#1006); the rename to restore-applied/, standing in for the api's;
+#     and scenario 48's state between the renames built by hand, with
+#     systemd-tmpfiles --create standing in for the reboot;
 #   * scenarios 43 to 46: the previous release's dist, built with the api's
 #     build conf less any features-disabled key it rejects (as 958 built it),
 #     installed in place of the pin's by renaming the two directories; the
@@ -201,7 +219,7 @@ for f in "$SYSD/$KC" "$SYSD/$DB" "$OVERLAY/$HOOK_REL" "$OVERLAY/etc/rasputin/ide
 	"$OVERLAY/$ID_REL/armed.sh" "$OVERLAY/$ID_REL/identity-db-init-gate.sh" "$OVERLAY/$ID_REL/identity-db-init.sh" \
 	"$OVERLAY/$ID_REL/identity-stage-import.sh" "$OVERLAY/$ID_REL/rasputin-keycloak-recover-admin.sh" \
 	"$OVERLAY/$ID_REL/kcdata-stage.sh" "$OVERLAY/$ID_REL/identity-stage-denylist.sh" \
-	"$OVERLAY/$ID_REL/rasputin-identity-rollback.sh" "$OVERLAY/usr/lib/rasputin/store-swap/swap.sh" \
+	"$OVERLAY/$ID_REL/rasputin-identity-rollback.sh" "$OVERLAY/$ID_REL/identity-restore.sh" "$OVERLAY/usr/lib/rasputin/store-swap/swap.sh" \
 	"$OVERLAY/usr/lib/rasputin/version-gate/version.sh" "$ROOT/test/lib/identity-copy.sh" \
 	"$ROOT/test/fixtures/keycloak-previous.hash" \
 	"$OVERLAY/usr/lib/tmpfiles.d/rasputin.conf" "$OVERLAY/usr/lib/rasputin/atrest/inventory" \
@@ -370,6 +388,8 @@ for s in identity-db-init-gate.sh identity-db-init.sh identity-stage-import.sh i
 done
 # Identity 5.6's version gate and the two libraries it sources, verbatim.
 install -m 0755 /overlay/$ID_REL/rasputin-identity-rollback.sh /$ID_REL/rasputin-identity-rollback.sh
+# Identity 5.4's restore step, verbatim.
+install -m 0755 /overlay/$ID_REL/identity-restore.sh /$ID_REL/identity-restore.sh
 install -D -m 0644 /overlay/usr/lib/rasputin/store-swap/swap.sh /usr/lib/rasputin/store-swap/swap.sh
 install -D -m 0644 /overlay/usr/lib/rasputin/version-gate/version.sh /usr/lib/rasputin/version-gate/version.sh
 # The realm baseline where the api package installs it.
@@ -388,7 +408,7 @@ rm -f /usr/lib/temurin-jre/lib/security/jssecacerts
 mkdir -p /etc/systemd/system/$KC.d
 printf '[Service]\nEnvironment=RASPUTIN_KCHOOK_KMSG=/run/kchook-console\nEnvironment=RASPUTIN_KCSTAGE_KMSG=/run/kcstage-console\nEnvironment=RASPUTIN_KCDENY_KMSG=/run/kcdeny-console\n' >/etc/systemd/system/$KC.d/harness-console.conf
 mkdir -p /etc/systemd/system/$DB.d
-printf '[Service]\nEnvironment=RASPUTIN_IDDBGATE_KMSG=/run/iddbgate-console\nEnvironment=RASPUTIN_IDROLLBACK_KMSG=/run/idrollback-console\n' >/etc/systemd/system/$DB.d/harness-console.conf
+printf '[Service]\nEnvironment=RASPUTIN_IDDBGATE_KMSG=/run/iddbgate-console\nEnvironment=RASPUTIN_IDROLLBACK_KMSG=/run/idrollback-console\nEnvironment=RASPUTIN_IDRESTORE_KMSG=/run/idrestore-console\n' >/etc/systemd/system/$DB.d/harness-console.conf
 systemctl daemon-reload
 " || { echo "FAILED: could not install the units, the hook and the harness into the container."; exit 1; }
 
@@ -1334,6 +1354,128 @@ uncaught=$(inside "journalctl --after-cursor='$C42' -u $KC -o cat --no-pager | g
 check "TC-1156-06 Keycloak's journal after the kill has no 'Uncaught server error' line" "$(yes_if [ -z "$uncaught" ])" "$uncaught"
 reset
 inside "rm -f $AUTH42 /tmp/tc42-*.code /etc/systemd/system/$KC.d/harness-pool.conf && install -m 0644 /overlay/$QKREL /$QKREL && systemctl daemon-reload"
+
+# --- Identity 5.4: a staged identity restore (geekdojo/geekdojo-brain#1007) ---
+RP=$V/restore-pending/identity
+RA=$V/restore-applied
+IDMARK=$V/identity/keycloak-version
+probe() { psql_kc "SELECT v FROM tc1007_probe"; }
+# db_start — start the database alone and wait until it is active.
+db_start() {
+	inside "systemctl reset-failed $DB; systemctl start $DB" >/dev/null 2>&1
+	wait_for "$DB is active" "[ \"\$(systemctl show -P ActiveState $DB)\" = active ]"
+}
+db_stop() { inside "systemctl stop $KC $DB" >/dev/null 2>&1; }
+COLD=/harness/tc1007-cold
+# stage_restore — TEST HARNESS for the api's staging (#1006): the cold copy
+# COLD, taken with the database stopped, under restore-pending/identity/data
+# as root, directories 0700 and files 0600, with the pin's keycloak-version.
+stage_restore() {
+	inside "rm -rf $V/restore-pending $RA && install -d -m 0700 $V/restore-pending $RP && mv $COLD $RP/data \
+		&& chown -R 0:0 $RP/data && find $RP/data -type d -exec chmod 0700 {} + && find $RP/data -type f -exec chmod 0600 {} + \
+		&& printf '%s\n' $KC_VERSION >$RP/keycloak-version && chmod 0600 $RP/keycloak-version" \
+		|| { echo "FAILED: the identity restore could not be staged."; exit 1; }
+}
+# backup_then_live — the probe row reads backup in a cold copy, then live in
+# the live data, and only then is the copy staged: a start with the restore
+# staged applies it. The database is left stopped.
+backup_then_live() {
+	db_start
+	out=$(psql_kc "CREATE TABLE IF NOT EXISTS tc1007_probe (v text); DELETE FROM tc1007_probe; INSERT INTO tc1007_probe VALUES ('backup')")
+	check "$1 harness: the probe row reads backup (got '$(probe)')" "$(yes_if [ "$(probe)" = backup ])" "$out"
+	db_stop
+	inside "rm -rf $COLD && cp -a $IDB/data $COLD" || { echo "FAILED: the cold copy could not be taken."; exit 1; }
+	db_start
+	psql_kc "UPDATE tc1007_probe SET v = 'live'" >/dev/null
+	check "$1 harness: the live probe row reads live (got '$(probe)')" "$(yes_if [ "$(probe)" = live ])"
+	db_stop
+	stage_restore
+}
+# line_no CURSOR PATTERN — the number of the first line of $DB's journal
+# after CURSOR holding PATTERN (fixed string), or 0.
+line_no() {
+	_ln=$(inside "journalctl --after-cursor='$1' -u $DB -o cat --no-pager" | grep -nF -m 1 -- "$2" | cut -d: -f1)
+	echo "${_ln:-0}"
+}
+restore_lines() { inside "journalctl --after-cursor='$1' -u $DB -o cat --no-pager | grep -c '^identity-restore: '"; }
+no_restore_work() {
+	check "$1: no .rasputin-restore-* in identity-db/, no .swapping or .applied.new" \
+		"$(yes_if inside "[ -z \"\$(find $IDB -maxdepth 1 -name '.rasputin-restore-*')\" ] && [ ! -e $RP/.swapping ] && [ ! -e $RP/.applied.new ]")" \
+		"$(inside "ls -A $IDB $RP")"
+}
+
+echo
+echo "47. a staged identity restore applied before the database opens its data (TC-1007-15, TC-1007-16)"
+reset
+backup_then_live TC-1007-15
+c=$(cursor)
+inside "systemctl reset-failed $DB; systemctl start $DB" >/dev/null 2>&1; rc=$?
+check "TC-1007-15 (a) systemctl start exits 0 and $DB is active (exit $rc, $(show $DB ActiveState))" \
+	"$({ [ "$rc" = 0 ] && [ "$(show $DB ActiveState)" = active ]; } && echo 0 || echo 1)" "$(inside "journalctl --after-cursor='$c' -u $DB --no-pager -o cat | tail -30")"
+check "TC-1007-15 (b) the probe row reads backup (got '$(probe)')" "$(yes_if [ "$(probe)" = backup ])"
+st=$(inside "[ -f $RP/applied ] && [ ! -L $RP/applied ] && stat -c '%a %u:%g' $RP/applied")
+check "TC-1007-15 (c) applied is a regular file, 0600 0:0 (got '$st')" "$(yes_if [ "$st" = '600 0:0' ])"
+check "TC-1007-15 (d) keycloak-version and the staged data are still under restore-pending/identity/" \
+	"$(yes_if inside "[ -f $RP/keycloak-version ] && [ -f $RP/data/PG_VERSION ]")" "$(inside "ls -A $RP")"
+st=$(inside "stat -c '%a %u:%g' $IDB/data")
+check "TC-1007-15 (e) data is 0700 992:992 (got '$st')" "$(yes_if [ "$st" = '700 992:992' ])"
+other=$(inside "find $IDB/data \( ! -uid 992 -o ! -gid 992 \) -print | head -5")
+check "TC-1007-15 (e) nothing under data has another owner" "$(yes_if [ -z "$other" ])" "$other"
+no_restore_work "TC-1007-15 (d, f)"
+n1=$(line_no "$c" 'identity-restore: outcome=applied reason="')
+n2=$(line_no "$c" "rasputin-identity-rollback: outcome=current reason=\"The restored backup's sign-in data was written by this release's versions")
+n3=$(line_no "$c" 'database system is ready to accept connections')
+check "TC-1007-15 (g) the step's applied line, then the version gate's current line for a restored backup, then PostgreSQL's ready line (lines $n1, $n2, $n3)" \
+	"$({ [ "$n1" -gt 0 ] && [ "$n1" -lt "$n2" ] && [ "$n2" -lt "$n3" ]; } && echo 0 || echo 1)" \
+	"$(inside "journalctl --after-cursor='$c' -u $DB --no-pager -o cat | head -30")"
+check "TC-1007-15 the console sink has the step's applied line" \
+	"$(yes_if inside "grep -q 'identity-restore: outcome=applied' /run/idrestore-console")"
+n=$(inside "journalctl --after-cursor='$c' -u $DB -o cat --no-pager | grep -c '^identity-db-init-gate: outcome=untouched reason=\"'")
+check "TC-1007-15 (h) the init gate logs untouched (got $n)" "$(yes_if [ "$n" -ge 1 ])"
+check "TC-1007-15 (i) the live marker holds the staged version $KC_VERSION (got '$(inside "cat $IDMARK")')" \
+	"$(yes_if [ "$(inside "cat $IDMARK")" = "$KC_VERSION" ])"
+# TC-1007-16: restarts after the apply change nothing.
+psql_kc "UPDATE tc1007_probe SET v = 'after'" >/dev/null
+c=$(cursor)
+inside "systemctl restart $DB" >/dev/null 2>&1
+wait_for "$DB is active" "[ \"\$(systemctl show -P ActiveState $DB)\" = active ]"
+check "TC-1007-16 restore still pending: $DB is active and the row survives (got '$(probe)')" \
+	"$({ [ "$(show $DB ActiveState)" = active ] && [ "$(probe)" = after ]; } && echo 0 || echo 1)"
+check "TC-1007-16 restore still pending: no identity-restore line in this start's journal" "$(yes_if [ "$(restore_lines "$c")" = 0 ])"
+db_stop
+inside "mv $V/restore-pending $RA"
+c=$(cursor)
+db_start
+check "TC-1007-16 after the rename to restore-applied/: $DB is active and the row survives (got '$(probe)')" \
+	"$({ [ "$(show $DB ActiveState)" = active ] && [ "$(probe)" = after ]; } && echo 0 || echo 1)"
+check "TC-1007-16 after the rename: no identity-restore line in this start's journal" "$(yes_if [ "$(restore_lines "$c")" = 0 ])"
+db_stop
+
+echo
+echo "48. the state between the renames, then tmpfiles' empty data: finished on the next start (TC-1007-17)"
+backup_then_live TC-1007-17
+# TEST HARNESS: the step stopped between its renames (the copy made with the
+# live owner, the evidence written, data renamed aside), then a reboot's
+# tmpfiles, which recreates an empty data directory.
+inside "cp -a $RP/data $IDB/.rasputin-restore-new && chown -R 992:992 $IDB/.rasputin-restore-new && chmod 0700 $IDB/.rasputin-restore-new \
+	&& install -m 0600 /dev/null $RP/.swapping && mv $IDB/data $IDB/.rasputin-restore-old \
+	&& systemd-tmpfiles --create /usr/lib/tmpfiles.d/rasputin.conf >/dev/null 2>&1; true"
+check "TC-1007-17 given: an empty data 0700 992:992, both work directories and .swapping" \
+	"$(yes_if inside "[ -d $IDB/data ] && [ -z \"\$(ls -A $IDB/data)\" ] && [ \"\$(stat -c '%a %u:%g' $IDB/data)\" = '700 992:992' ] && [ -d $IDB/.rasputin-restore-new ] && [ -d $IDB/.rasputin-restore-old ] && [ -e $RP/.swapping ]")" \
+	"$(inside "ls -A $IDB $RP")"
+c=$(cursor)
+db_start
+check "TC-1007-17 $DB is active and the probe row reads backup (got '$(probe)')" \
+	"$({ [ "$(show $DB ActiveState)" = active ] && [ "$(probe)" = backup ]; } && echo 0 || echo 1)" "$(inside "journalctl --after-cursor='$c' -u $DB --no-pager -o cat | tail -30")"
+check "TC-1007-17 applied exists" "$(yes_if inside "[ -f $RP/applied ]")"
+no_restore_work "TC-1007-17"
+n=$(inside "journalctl --after-cursor='$c' -u $DB -o cat --no-pager | grep -c '^identity-restore: outcome=applied reason=\"An interrupted apply'")
+check "TC-1007-17 the step's line says an interrupted apply was finished (got $n)" "$(yes_if [ "$n" = 1 ])"
+# Cleanup: the restore and the probe table.
+psql_kc "DROP TABLE tc1007_probe" >/dev/null
+db_stop
+inside "rm -rf $V/restore-pending $RA /run/idrestore-console"
+reset
 
 # --- Identity 5.6: the version gate (geekdojo/geekdojo-brain#1009, CI TS-30) --
 VREC_DIR=/run/rasputin-identity-rollback
