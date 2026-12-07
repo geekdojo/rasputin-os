@@ -1,6 +1,6 @@
 #!/bin/sh
-# Functional test for the image's core-dump policy, against REAL systemd 258.7
-# -- the version Buildroot 2026.08 builds into the image -- and the real
+# Functional test for the image's core-dump policy, against REAL systemd 258.11
+# -- the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image -- and the real
 # drop-ins and units from the rootfs overlay.
 #
 # WHY THIS EXISTS. The policy is entirely configuration: which unit may write a
@@ -45,7 +45,7 @@ set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
-IMAGE=rasputin-coredump-functional:f43-systemd-258.7
+IMAGE=rasputin-coredump-functional:f43-systemd-258.11
 DEADLINE="${COREDUMP_TEST_DEADLINE:-60}"
 STORE=/var/lib/systemd/coredump
 BACKING=/var/lib/rasputin/coredump
@@ -66,9 +66,10 @@ ok_if() { # ok_if "<label>" <condition-exit-status> "<detail>"
 	check "$1" "$2" "${3:-}"
 }
 
-# Fedora 43 shipped systemd 258.7, the same release as the image, so what
+# Fedora 43's systemd 258.11 is the nearest build to the image's 258.12
+# (Fedora 43 never built 258.12; a stated gap), so what
 # systemd does with these drop-ins here is what it does on a node, not a guess.
-# The f43 repos have since moved past 258.7, so the exact build comes from
+# The f43 repos may move past 258.11, so the exact build comes from
 # Fedora's updates-archive repo (fedora-repos-archive), which keeps every
 # update build f43 has shipped. It is an ordinary dnf repo with gpgcheck=1, so
 # the packages are verified against Fedora's signing keys; installing koji
@@ -81,11 +82,11 @@ docker build -q -t "$IMAGE" - >/dev/null <<'DOCKERFILE' || { echo "FAILED: could
 FROM fedora:43
 RUN dnf -y install --setopt=install_weak_deps=False fedora-repos-archive \
  && dnf -y install --setopt=install_weak_deps=False \
-      systemd-258.7-1.fc43 systemd-libs-258.7-1.fc43 \
-      systemd-shared-258.7-1.fc43 systemd-pam-258.7-1.fc43 \
-      systemd-udev-258.7-1.fc43 \
+      systemd-258.11-1.fc43 systemd-libs-258.11-1.fc43 \
+      systemd-shared-258.11-1.fc43 systemd-pam-258.11-1.fc43 \
+      systemd-udev-258.11-1.fc43 \
       util-linux procps-ng findutils \
- && test "$(rpm -q --qf '%{VERSION}' systemd)" = 258.7 \
+ && test "$(rpm -q --qf '%{VERSION}' systemd)" = 258.11 \
  && dnf clean all \
  && systemctl mask systemd-resolved.service systemd-homed.service systemd-userdbd.service \
       systemd-networkd.service dnf-makecache.timer

@@ -23,7 +23,8 @@ name: ci
 # itself load-bearing and used to be provable only by a release build.
 #
 # The fallback address also gets a functional test against real
-# systemd-networkd 258.7 (the image's version) in a privileged container,
+# systemd-networkd 258.11 (the nearest Fedora 43 build to the image's 258.12)
+# in a privileged container,
 # because what went wrong in geekdojo-brain#427 lives between networkd, the
 # kernel and systemd's path units, and no stub can show it. The core-dump
 # policy gets one for the same reason: it is nothing but systemd configuration,
@@ -255,7 +256,8 @@ jobs:
         run: sh test/resolved-mdns-loopback-test.sh
       # The check that the DHCP client binds its renew socket to INADDR_ANY, so it
       # receives a DHCPNAK broadcast while renewing (geekdojo/geekdojo-brain#1162),
-      # on fixtures shaped like systemd 258.7 with and without patch 0002, plus
+      # on fixtures shaped like systemd 258.7 with and without patch 0002 (258.12's
+      # client_enter_bound_now() is the same), plus
       # every input it must refuse to decide on. The check itself runs on the
       # real, patched source in the systemd-patches job below.
       - name: DHCP renew NAK check tests
@@ -773,8 +775,10 @@ jobs:
   # address, so a node misses the DHCPNAK a router broadcasts when it refuses a
   # renewal (for example after a new reservation) and keeps its old address
   # until T2, hours later (geekdojo/geekdojo-brain#1162).
-  # The image carries upstream's fixes (the revert 658e5ac06f80 and a backport
-  # of a36c078fa1fd) as Buildroot global patches, keyed to systemd 258.7. A
+  # Upstream's revert 658e5ac06f80 is in systemd 258.8 and later, so the image's
+  # 258.12 (Buildroot 2026.08.2) carries the mDNS fix itself. The DHCP fix is
+  # not in any 258.x: the image carries a backport of a36c078fa1fd as a
+  # Buildroot global patch, keyed to systemd 258.12. A
   # defconfig that drops BR2_GLOBAL_PATCH_DIR, a patch that stops applying, or a
   # Buildroot bump to a systemd with either bug and no patch for its version
   # would all look identical in a build, so this job has each defconfig's
@@ -839,8 +843,8 @@ jobs:
   # one tmpfiles.d line and a symlink, and the claim it rests on is a claim
   # about what systemd does with a C line. Wrong one way, every boot reverts a
   # delivered password; wrong the other, /etc/shadow is created world-readable
-  # on every node. Runs against real systemd-tmpfiles 258.7, the image's
-  # version, in a container.
+  # on every node. Runs against real systemd-tmpfiles 258.11, the nearest
+  # Fedora 43 build to the image's 258.12, in a container.
   console-shadow-functional:
     runs-on: ubuntu-latest
     steps:
@@ -853,7 +857,8 @@ jobs:
   # build can show whether systemd reads it the way we do. It matters because
   # a core is a copy of a crashing process's memory and lands on the persistent
   # partition: the wrong reading means every service can write its secrets to
-  # disk. Runs against real systemd 258.7, the image's version, in a
+  # disk. Runs against real systemd 258.11, the nearest Fedora 43 build to the
+  # image's 258.12, in a
   # privileged container. Note it changes kernel.core_pattern on the runner for
   # part of the run and restores it.
   coredump-functional:
@@ -872,7 +877,8 @@ jobs:
   # stock systemd.conf overrides systemd.conf's mode for the same path — wrong,
   # and /var/log/journal is world-listable on every node under a /var/log that
   # is 0777, with the at-rest audit failing every boot. Runs real
-  # systemd-journald and systemd-tmpfiles 258.7, the image's version, in a
+  # systemd-journald and systemd-tmpfiles 258.11, the nearest Fedora 43 build to
+  # the image's 258.12, in a
   # privileged container.
   persistent-journal-functional:
     runs-on: ubuntu-latest
@@ -886,8 +892,8 @@ jobs:
   # systemd's behaviour: a numeric owner works with no such user, a declared
   # parent is created at its own mode rather than tmpfiles' 0755, and a `d`
   # line re-asserts mode and owner on every boot without touching what is
-  # inside. Runs the shipped file through real systemd-tmpfiles 258.7, the
-  # image's version, and the real at-rest audit over the shipped store rows,
+  # inside. Runs the shipped file through real systemd-tmpfiles 258.11, the
+  # nearest Fedora 43 build to the image's 258.12, and the real at-rest audit over the shipped store rows,
   # in a container.
   store-paths-functional:
     runs-on: ubuntu-latest
@@ -896,7 +902,7 @@ jobs:
       - name: Store paths against real systemd-tmpfiles (fresh node, re-assert, OTA contents kept)
         run: sh test/store-paths-functional.sh
       # The seal-key oneshot (geekdojo/geekdojo-brain#803) under real systemd
-      # 258.7 as PID 1, four boots on one volume: created before the store and
+      # 258.11 as PID 1, four boots on one volume: created before the store and
       # the api, untouched on the next boot, refused with the api held back by
       # its assertion when store data has no key, failed with the api still up
       # on a short random read, and no key byte in any boot's journal. Same job:
@@ -904,7 +910,7 @@ jobs:
       - name: Seal-key oneshot against real systemd (created, untouched, refused, failed)
         run: sh test/seal-key-functional.sh
       # The api's wiring to the secrets store (geekdojo/geekdojo-brain#757)
-      # under real systemd 258.7 as PID 1, the store wanted by no target: the
+      # under real systemd 258.11 as PID 1, the store wanted by no target: the
       # api's Wants= pulls it in, the api is up with the store skipped on a
       # node upgraded without a server leaf, the store starts first, stopping
       # or restarting it leaves the api on its boot PID, the api's process
@@ -914,7 +920,7 @@ jobs:
       - name: API store wiring against real systemd (pulled in, skipped, stopped, restarted)
         run: sh test/api-store-wiring-functional.sh
       # The identity service's units and hooks (geekdojo/geekdojo-brain#973)
-      # under real systemd 258.7 as PID 1 with the real pinned Keycloak and
+      # under real systemd 258.11 as PID 1 with the real pinned Keycloak and
       # JRE, checked against their .hash files and built with the pinned api's
       # options: skipped before Identity 2.6's config and on each missing
       # input, the start chain and `active` only after /health/started answers
@@ -939,7 +945,7 @@ jobs:
       # runs and reports whatever that step does.
       - name: Identity units against real systemd and the pinned Keycloak (conditions, start wait, sandbox, hold, exit records, version gate TS-30)
         run: sh test/identity-unit-functional.sh
-      # The store's unit (geekdojo/geekdojo-brain#755) under real systemd 258.7
+      # The store's unit (geekdojo/geekdojo-brain#755) under real systemd 258.11
       # as PID 1 with the real pinned bao, downloaded and checked against
       # openbao.hash, on the overlay's openbao.hcl byte for byte (#756): wanted
       # by post-build.sh's link under preset-all, skipped off the control plane

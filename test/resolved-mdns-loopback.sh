@@ -11,8 +11,9 @@
 # resolved's own socket is processed. Restart resolved while the host's name is
 # being probed and its own announcement completes the probe as a rival: resolved
 # decides it lost and renames the host (bench -> bench4), and the .local name is
-# gone. Upstream reverted that in 658e5ac06f80 (in 258.8); the image carries the
-# revert as board/rasputin/common/patches/systemd/258.7/. CI runs this check on
+# gone. Upstream reverted that in 658e5ac06f80 (in 258.8). The image carried the
+# revert as a Buildroot global patch for 258.7; its 258.12 (Buildroot 2026.08.2)
+# has the revert upstream, so no patch is carried. CI runs this check on
 # the systemd source each defconfig's Buildroot actually builds, after patching.
 #
 # The property, read from the source: inside on_mdns_packet(), the first

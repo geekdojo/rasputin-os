@@ -12,9 +12,9 @@
 # to a unicast address never receives, so the node keeps its old address until
 # T2, hours later. Upstream fixed it in a36c078fa1fd (first in v263-rc1); the
 # image carries an adapted backport as
-# board/rasputin/common/patches/systemd/258.7/0002-*.patch. That directory
-# stops applying silently once the pin leaves 258.7, and 258.8, 258.9 and 262.2
-# lack the fix, so CI runs this check on the systemd source each defconfig's
+# board/rasputin/common/patches/systemd/258.12/0002-*.patch. That directory
+# stops applying silently once the pin leaves 258.12, and 258.8 to 258.12 and
+# 262.2 lack the fix, so CI runs this check on the systemd source each defconfig's
 # Buildroot actually builds, after patching.
 #
 # The property, read from the source: inside client_enter_bound_now(), the

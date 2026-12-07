@@ -1,6 +1,6 @@
 #!/bin/sh
-# Functional test for persistent journal storage, against REAL systemd 258.7 —
-# the version Buildroot 2026.08 builds into the image — using the journald
+# Functional test for persistent journal storage, against REAL systemd 258.11 —
+# the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image — using the journald
 # drop-in and the tmpfiles file from the rootfs overlay exactly as they ship.
 # geekdojo/geekdojo-brain#601.
 #
@@ -51,7 +51,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
 JOURNALD_CONF="$OVERLAY/etc/systemd/journald.conf.d/rasputin.conf"
 JOURNAL_TMPFILES="$OVERLAY/usr/lib/tmpfiles.d/zz-rasputin-journal.conf"
-IMAGE=rasputin-persistent-journal-functional:f43-systemd-258.7
+IMAGE=rasputin-persistent-journal-functional:f43-systemd-258.11
 
 for f in "$JOURNALD_CONF" "$JOURNAL_TMPFILES"; do
 	[ -f "$f" ] || { echo "missing: $f" >&2; exit 2; }
@@ -62,7 +62,8 @@ command -v docker >/dev/null 2>&1 || { echo "docker not found - this test needs 
 # Glob matching rather than expr(1), for the reason test/lib/checks.sh gives.
 starts_with() { case "$2" in "$1"*) return 0 ;; *) return 1 ;; esac; }
 
-# Fedora 43 shipped systemd 258.7, the same release as the image, so what
+# Fedora 43's systemd 258.11 is the nearest build to the image's 258.12
+# (Fedora 43 never built 258.12; a stated gap), so what
 # journald and systemd-tmpfiles do with these files here is what they do on a
 # node. Same base as test/console-shadow-functional.sh.
 # test/lib/f43-systemd.sh builds it and refuses any other systemd.

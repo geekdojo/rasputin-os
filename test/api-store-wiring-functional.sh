@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for how rasputin-api.service is wired to the secrets store,
-# against REAL systemd 258.7 as PID 1 (the release Buildroot 2026.08 builds
+# against REAL systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds
 # into the image), with the shipped api and store units and one docker volume
 # standing in for the persistent partition (geekdojo/geekdojo-brain#757).
 #
@@ -53,7 +53,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
 UNITS="$OVERLAY/etc/systemd/system"
 TMPFILES="$OVERLAY/usr/lib/tmpfiles.d/rasputin.conf"
-BASE=rasputin-api-store-wiring-functional:f43-systemd-258.7
+BASE=rasputin-api-store-wiring-functional:f43-systemd-258.11
 IMAGE=rasputin-api-store-wiring-functional:boot
 CTR_DEADLINE="${API_STORE_WIRING_TEST_DEADLINE:-90}"
 V=/var/lib/rasputin

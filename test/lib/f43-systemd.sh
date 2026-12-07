@@ -1,18 +1,22 @@
 #!/bin/sh
 #
 # f43-systemd.sh — the container image the systemd functional tests run in:
-# Fedora 43 with systemd 258.7, the release Buildroot 2026.08 builds into the
-# image. Sourced, never run (geekdojo/geekdojo-brain#754).
+# Fedora 43 with systemd 258.11, the nearest Fedora 43 build to the 258.12
+# Buildroot 2026.08.2 builds into the image. Sourced, never run (geekdojo/geekdojo-brain#754).
 #
 #   f43_systemd_image TAG
 #
 # Builds the image as TAG and returns 0 only if systemd in it is exactly
-# 258.7. Any other outcome prints a sentence and returns non-zero, so a caller
+# 258.11. Any other outcome prints a sentence and returns non-zero, so a caller
 # that stops on failure never tests against a different systemd.
 #
-# Why exactly 258.7. What systemd-tmpfiles and journald do with a line here is
-# what they do on a node only if they are the same release. Fedora 43 shipped
-# 258.7, and the f43 repos have since moved past it, so the exact build comes
+# Why exactly 258.11. What systemd-tmpfiles and journald do with a line here is
+# what they do on a node only if they are the same release. The image runs
+# 258.12 (Buildroot 2026.08.2), which Fedora 43 never built: its last 258.x
+# update is 258.11 (Bodhi, stable 2026-10-01). So these tests run one stable
+# patch below the image, a stated gap, and move to the image's release when
+# Fedora 43 ships it or the image moves to a release it does ship. The exact
+# build is pinned, and the f43 repos may move past it, so the exact build comes
 # from Fedora's updates-archive repo (fedora-repos-archive), which keeps every
 # update build f43 has shipped. It is an ordinary dnf repo with gpgcheck=1, so
 # the packages are verified against Fedora's signing keys; installing koji URLs
@@ -25,7 +29,7 @@
 #
 # Needs: docker.
 
-F43_SYSTEMD_VERSION=258.7
+F43_SYSTEMD_VERSION=258.11
 
 # f43_systemd_is_pinned IMAGE — 0 when IMAGE's systemd is exactly the pinned
 # release. Separate from the build so test/store-paths-functional.sh can show it
@@ -49,10 +53,10 @@ f43_systemd_image() {
 FROM fedora:43
 RUN dnf -y install --setopt=install_weak_deps=False fedora-repos-archive \
  && dnf -y install --setopt=install_weak_deps=False \
-      systemd-258.7-1.fc43 systemd-libs-258.7-1.fc43 \
-      systemd-shared-258.7-1.fc43 systemd-pam-258.7-1.fc43 \
+      systemd-258.11-1.fc43 systemd-libs-258.11-1.fc43 \
+      systemd-shared-258.11-1.fc43 systemd-pam-258.11-1.fc43 \
       util-linux findutils \
- && test "$(rpm -q --qf '%{VERSION}' systemd)" = 258.7 \
+ && test "$(rpm -q --qf '%{VERSION}' systemd)" = 258.11 \
  && dnf clean all
 DOCKERFILE
 	f43_systemd_is_pinned "$1"

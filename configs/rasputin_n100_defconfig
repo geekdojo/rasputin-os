@@ -64,7 +64,7 @@ BR2_TARGET_ENABLE_ROOT_LOGIN=n
 # FUNCTIONALLY depends on both: 20-wired.network (DHCP + per-link mDNS) and
 # resolved's mDNS responder for rasputin.local (first-run WebAuthn flow).
 # Pinned explicitly so a Buildroot default flip can't silently drop them.
-# (Buildroot 2026.08 ships systemd 258.7, built with default-mdns=yes.)
+# (Buildroot 2026.08.2 ships systemd 258.12, built with default-mdns=yes.)
 BR2_PACKAGE_SYSTEMD_NETWORKD=y
 BR2_PACKAGE_SYSTEMD_RESOLVED=y
 # systemd-coredump: capture a backtrace on the next crash (esp. the intermittent
@@ -213,18 +213,17 @@ BR2_TARGET_ROOTFS_SQUASHFS=y
 BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
 
 # Global patch directory: patches/<package>/<version>/*.patch are applied after
-# Buildroot's own package patches. Its systemd/258.7/ subdirectory applies only
-# while Buildroot's SYSTEMD_VERSION is 258.7, and carries two patches with
-# different expiries:
-#  - 0001, upstream's revert 658e5ac06f80 (in 258.8): systemd 258.5-258.7 let
-#    resolved take its own looped-back mDNS replies as a rival's, so restarting
-#    resolved could rename the host and lose its .local name
-#    (geekdojo/geekdojo-brain#1067). Obsolete once the pin is systemd >= 258.8.
+# Buildroot's own package patches. Its systemd/258.12/ subdirectory applies only
+# while Buildroot's SYSTEMD_VERSION is 258.12 (Buildroot 2026.08.2), and carries
+# one patch:
 #  - 0002, a backport of upstream's a36c078fa1fd: the DHCP client's renew socket
 #    was bound to the leased address, so it missed a DHCPNAK broadcast while
 #    renewing and kept its old address until T2 (geekdojo/geekdojo-brain#1162).
-#    258.8, 258.9 and 262.2 lack the fix: port it to the new version, never drop
-#    it, until the pin includes a36c078 (v263-rc1 or later).
+#    258.8 to 258.12 and 262.2 lack the fix: port it to the new version, never
+#    drop it, until the pin includes a36c078 (v263-rc1 or later).
+# Until Buildroot 2026.08.2 the 258.7 subdirectory also carried 0001, upstream's
+# revert 658e5ac06f80 (resolved's looped-back mDNS replies renamed the host,
+# geekdojo/geekdojo-brain#1067). systemd 258.8 and later have it upstream.
 # ci.yml's systemd-patches job checks the patched source for both defconfigs.
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_RASPUTIN_PATH)/board/rasputin/common/patches"
 

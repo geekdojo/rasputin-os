@@ -1,7 +1,7 @@
 #!/bin/sh
 # Functional test for the controlplane fallback address, against REAL
-# systemd-networkd 258.7 -- the version Buildroot 2026.08 builds into the
-# image -- and the real units from the rootfs overlay.
+# systemd-networkd 258.11 -- the nearest Fedora 43 build to the 258.12 that
+# Buildroot 2026.08.2 builds into the image -- and the real units from the rootfs overlay.
 #
 # Why this exists next to fallback-address-test.sh. That suite pins the
 # script's decisions with stubs. It cannot show what #427 was about: what
@@ -27,7 +27,7 @@ set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
-IMAGE=rasputin-fallback-functional:f43-networkd-258.7
+IMAGE=rasputin-fallback-functional:f43-networkd-258.11
 LINK=en0test
 FALLBACK=192.168.1.2/24
 DEADLINE="${FALLBACK_TEST_DEADLINE:-90}"
@@ -40,9 +40,10 @@ check() {
 	else printf '  FAIL %s\n       %s\n' "$1" "${3:-}"; fails=$((fails + 1)); fi
 }
 
-# Fedora 43 shipped systemd 258.7, the same release as the image, so
-# networkd's lease-file and reload behaviour here is the image's, not a guess.
-# The f43 repos have since moved past 258.7, so the exact build comes from
+# The image runs systemd 258.12, which Fedora 43 never built; its last 258.x
+# update is 258.11, one stable patch below, so networkd's lease-file and reload
+# behaviour here is the nearest build to the image's (a stated gap). The f43
+# repos may move past 258.11, so the exact build comes from
 # Fedora's updates-archive repo (fedora-repos-archive), which keeps every
 # update build f43 has shipped. It is an ordinary dnf repo with gpgcheck=1, so
 # the packages are verified against Fedora's signing keys; installing koji
@@ -55,11 +56,11 @@ docker build -q -t "$IMAGE" - >/dev/null <<'DOCKERFILE' || { echo "FAILED: could
 FROM fedora:43
 RUN dnf -y install --setopt=install_weak_deps=False fedora-repos-archive \
  && dnf -y install --setopt=install_weak_deps=False \
-      systemd-258.7-1.fc43 systemd-libs-258.7-1.fc43 \
-      systemd-shared-258.7-1.fc43 systemd-pam-258.7-1.fc43 \
-      systemd-networkd-258.7-1.fc43 systemd-udev-258.7-1.fc43 \
+      systemd-258.11-1.fc43 systemd-libs-258.11-1.fc43 \
+      systemd-shared-258.11-1.fc43 systemd-pam-258.11-1.fc43 \
+      systemd-networkd-258.11-1.fc43 systemd-udev-258.11-1.fc43 \
       dnsmasq iproute util-linux procps-ng \
- && test "$(rpm -q --qf '%{VERSION}' systemd-networkd)" = 258.7 \
+ && test "$(rpm -q --qf '%{VERSION}' systemd-networkd)" = 258.11 \
  && dnf clean all \
  && systemctl enable systemd-networkd.service \
  && systemctl mask systemd-resolved.service systemd-homed.service systemd-userdbd.service \
