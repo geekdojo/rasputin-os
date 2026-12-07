@@ -995,7 +995,11 @@ tls_refused "a store-CA certificate with serverAuth only" "certificate specifies
 echo "  -- the unauthenticated rekey and generate-root endpoints (TC-756-14)"
 # These codes cannot tell disable_unauthed_* from their defaults; the options'
 # placement is held by test/store-config-test.sh (TC-756-02, TC-756-06).
-for e in sys/rekey/init:405 sys/rekey-recovery-key/init:404 sys/generate-root/attempt:405; do
+# From v2.7.3 (GHSA-h8fh-pmch-cjww) bao answers every disabled path itself
+# with 405 (handleDisabledPath, internal/http/handler.go:1307-1309), before
+# the request reaches the router; up to v2.7.2 sys/rekey-recovery-key/init
+# fell through to the router, which answered 404 "unsupported path".
+for e in sys/rekey/init:405 sys/rekey-recovery-key/init:405 sys/generate-root/attempt:405; do
 	code=$(store_get "${e%:*}")
 	check "TC-756-14 GET ${e%:*} with a client certificate and no token answers ${e##*:} (got '$code')" "$(yes_if [ "$code" = "${e##*:}" ])"
 done
