@@ -180,7 +180,7 @@ echo "post-fakeroot: /etc/shadow -> /var/lib/rasputin/console/shadow for $SOC (r
 # -Dtime-epoch in package/systemd/systemd.mk, so the upstream default stands.
 # The clamp therefore fires only on a node whose clock is fifteen years past
 # the build date of the image it is running, which is a broken RTC and is
-# exactly what the clamp is for. Re-checked at the move to 2026.08; re-check it
+# exactly what the clamp is for. Re-checked at the move to 2026.08.2; re-check it
 # whenever the Buildroot pin moves.
 #
 # The second file, the timesyncd factory copy, is a different consumer with a

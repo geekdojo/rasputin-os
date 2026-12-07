@@ -39,7 +39,7 @@
 # without hardware — that the tmpfiles file beats stock systemd.conf, and that
 # journald with this drop-in writes to /var/log/journal rather than /run — are
 # in test/persistent-journal-functional.sh, which runs them against real
-# systemd 258.7, the image's version.
+# systemd 258.11, the nearest Fedora 43 build to the image's 258.12.
 #
 # Shells. Unlike the other suites here this one loops over no shells and does
 # not need busybox: the change adds no shell script to the node. Every case

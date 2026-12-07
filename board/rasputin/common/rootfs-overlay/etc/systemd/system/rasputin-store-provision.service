@@ -6,7 +6,8 @@
 # with nothing to add it exits at once.
 # rasputin-store-provision.sh says what each phase does and the record's
 # contract. test/store-unit-test.sh asserts every line here;
-# test/store-unit-functional.sh runs it under real systemd 258.7 with the real
+# test/store-unit-functional.sh runs it under real systemd 258.11 (the nearest
+# Fedora 43 build to the image's 258.12) with the real
 # pinned bao.
 [Unit]
 Description=Secrets store provisioner

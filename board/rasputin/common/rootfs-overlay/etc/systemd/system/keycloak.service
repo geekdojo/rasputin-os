@@ -3,7 +3,8 @@
 # sandboxed, its own uid, loopback only. There is no [Install] section and no
 # wants link here: post-build.sh enables it (Identity 2.6, #974).
 # test/identity-unit-test.sh asserts every line here;
-# test/identity-unit-functional.sh runs it under real systemd 258.7 with the
+# test/identity-unit-functional.sh runs it under real systemd 258.11 (the
+# nearest Fedora 43 build to the image's 258.12) with the
 # real pinned Keycloak and JRE.
 [Unit]
 Description=Rasputin identity service
