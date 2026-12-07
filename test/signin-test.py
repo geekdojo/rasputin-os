@@ -798,6 +798,7 @@ class LegacyJar(LegacyCase):
         self.assertTrue(row[0].startswith("#HttpOnly_"))
         self.assertEqual((row[2], row[3]), ("/", "TRUE"))
         self.assertEqual(self.api.sessions.get(row[6]), "smoke-operator", "the jar's session is not the console's")
+        return row[6]
 
     def test_legacy_register_writes_the_session_jar(self):
         jar = os.path.join(state_dir(self), "old.jar")
@@ -808,12 +809,15 @@ class LegacyJar(LegacyCase):
     def test_legacy_sign_in_writes_the_session_jar(self):
         jar = os.path.join(state_dir(self), "old.jar")
         self.assertEqual(self.legacy("legacy-register")[0], 0)
+        registered = set(self.api.sessions)
+        self.assertEqual(len(registered), 1)
         code, out = self.legacy("legacy-sign-in", extra=("--jar", jar))
         self.assertEqual(code, 0, out)
         self.assertEqual(out, "signin legacy-sign-in PASS smoke-operator signed in\n")
-        self.assert_session_jar(jar)
         # The jar holds the session sign-in made, not register's.
-        self.assertEqual(len(self.api.sessions), 2)
+        signed_in = set(self.api.sessions) - registered
+        self.assertEqual(len(signed_in), 1)
+        self.assertEqual(self.assert_session_jar(jar), signed_in.pop())
 
     def test_an_existing_file_or_link_is_refused_before_the_flow(self):
         d = state_dir(self)
