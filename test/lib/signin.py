@@ -13,8 +13,8 @@
     signin.py negative bad-origin|bad-rpid|no-up|no-uv|bad-signature|bad-challenge|
                        replay|admin-password-alone|no-app-access|
                        pkce-wrong-verifier|pkce-absent
-    signin.py legacy-register --base URL --name N
-    signin.py legacy-sign-in  --base URL --name N
+    signin.py legacy-register --base URL --name N [--jar FILE]
+    signin.py legacy-sign-in  --base URL --name N [--jar FILE]
     signin.py bridge          --base URL --name N --password-file F --email E
 
 Every verb also takes --state DIR (0700, owned by the caller; files 0600)
@@ -33,10 +33,12 @@ stock Keycloak with its own PKCE and token exchange (the vectors' replay). A
 console object that is not one, with an origin that is not https:// or a
 route or method map that is missing, is Inconclusive.
 
-Every Keycloak verb also takes --jar FILE: once the verb passes, FILE is
-created 0600 (never over an existing file or a link) as a Netscape cookie jar
-holding the console hosts' cookies only, for curl -b. It cannot exist
-beforehand, and a jar that cannot be written is Inconclusive.
+Every Keycloak verb, legacy-register and legacy-sign-in also take --jar
+FILE: once the verb passes, FILE is created 0600 (never over an existing file
+or a link) as a Netscape cookie jar holding the console hosts' cookies only,
+for curl -b. It cannot exist beforehand, and a jar that cannot be written is
+Inconclusive. For the legacy verbs the console host is --base's, so the jar
+carries the old console's session (geekdojo/geekdojo-brain#1018).
 
 door-page makes one visit to the console's account creation and passes only
 on the door's Rasputin-themed registration form (login-register). Every other
@@ -128,6 +130,7 @@ from signin_kit.transport import HttpsOpener, Transport, ssl_context  # noqa: E4
 SOFT_PASSKEY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "soft-passkey.py")
 WORDS = {EXIT_PASS: "PASS", EXIT_FACT_FAILED: "FAIL"}
 LEGACY_VERBS = ("legacy-register", "legacy-sign-in", "bridge")
+JAR_HELP = "once the verb passes, a new 0600 Netscape jar of the console's cookies"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -151,7 +154,7 @@ def build_parser():
     keycloak.add_argument("--doors", required=True, help="the doors' JSON file")
     keycloak.add_argument("--label", required=True, help="the account label")
     keycloak.add_argument("--door", choices=("home", "app"), default="home")
-    keycloak.add_argument("--jar", help="once the verb passes, a new 0600 Netscape jar of the console's cookies")
+    keycloak.add_argument("--jar", help=JAR_HELP)
     old = _Parser(add_help=False, parents=[common])
     old.add_argument("--base", required=True, help="the console's https:// base URL")
     old.add_argument("--name", required=True, help="the operator's name")
@@ -171,8 +174,9 @@ def build_parser():
     setpw.add_argument("--then-sign-in", action="store_true", help="sign in with the new password after")
     verbs.add_parser("negative", parents=[keycloak]).add_argument("what", choices=sorted(flows.NEGATIVES))
     for verb in ("legacy-register", "legacy-sign-in"):
-        verbs.add_parser(verb, parents=[old])
+        verbs.add_parser(verb, parents=[old]).add_argument("--jar", help=JAR_HELP)
     bridge = verbs.add_parser("bridge", parents=[old])
+    bridge.set_defaults(jar=None)
     bridge.add_argument("--password-file", required=True, help="a 0600 file holding the first password")
     bridge.add_argument("--email", required=True, help="the account's email address")
     return parser
@@ -283,16 +287,21 @@ def run_verb(args, clock, rng, passkeys, opener_factory, state, log, trace, held
     jar = http.cookiejar.CookieJar()
     if args.verb in LEGACY_VERBS:
         base = args.base.rstrip("/")
+        host = urllib.parse.urlsplit(base).hostname
         if args.verb == "bridge":
             # Held in memory for the log's redaction; bridge saves the
             # password into the state file, and so the needles, on a pass.
             password = read_password_file(args.password_file)
             held_secrets.update((password, args.email))
-        transport = Transport(opener_factory(args), {urllib.parse.urlsplit(base).hostname}, jar, state, log)
+        check_jar_absent(args.jar)
+        transport = Transport(opener_factory(args), {host}, jar, state, log)
         old = legacy.Legacy(transport, state, soft, passkeys, rng, jar)
         if args.verb == "bridge":
             return old.bridge(base, args.name, password, args.email)
-        return old.register(base, args.name) if args.verb == "legacy-register" else old.sign_in(base, args.name)
+        fact = old.register(base, args.name) if args.verb == "legacy-register" else old.sign_in(base, args.name)
+        if args.jar:
+            write_jar(args.jar, transport.cookies(host))
+        return fact
     if args.verb == "reset-password" and (args.what == "administrator") != bool(args.target):
         raise Inconclusive("Bad arguments: --target is given with reset-password administrator, and only there.")
     if args.verb == "set-password":
