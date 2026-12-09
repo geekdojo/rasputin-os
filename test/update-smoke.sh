@@ -71,7 +71,11 @@
 #      base's has not (PROV_DELTA=yes, see THE BASE'S STORE STATE), the
 #      provisioner adds it to the base's store on the first start and records
 #      applied, and the second start's unchanged
-#      (geekdojo/geekdojo-brain#1173: rasputin-app-cert-tune).
+#      (geekdojo/geekdojo-brain#1173: rasputin-app-cert-tune). The line test
+#      is stricter than the provisioner, which matches a role by name and a
+#      policy by its text without trailing newlines: a changed role binding,
+#      whitespace or a trailing newline counts as new here and fails the run
+#      red, never green.
 #      A store's roll-forward (geekdojo/geekdojo-brain#1132, TC-1132-26):
 #      when the base's store has data and the base's init.json has no
 #      rasputin-author role (MIGRATE_WANT=yes, see THE BASE'S STORE STATE),
@@ -555,23 +559,21 @@ guest_yes() { if ssh_guest "$1" >/dev/null 2>&1; then echo yes; else echo no; fi
 # /etc/rasputin/openbao/provision.tsv (no comment or blank lines) and a
 # "policy-sha256 <name> <sum>" line for each policy file an item names. noprov
 # when the file is absent; unreadable when it, or a policy file it names,
-# cannot be read.
+# cannot be read or summed.
 prov_items() {
 	ssh_guest 'sh -s' 2>/dev/null <<'EOF' | tr -d '\r'
 f=/etc/rasputin/openbao/provision.tsv
 d=/usr/share/rasputin/openbao-policy
 if [ ! -e "$f" ]; then echo noprov; exit 0; fi
 [ -r "$f" ] || { echo unreadable; exit 0; }
-for p in $(awk -F '\t' '$1 == "policy" { print $2 }' "$f"); do
-	[ -r "$d/$p.hcl" ] || { echo unreadable; exit 0; }
-done
+sums=$(awk -F '\t' '$1 == "policy" { print $2 }' "$f" | while IFS= read -r p; do
+	[ -r "$d/$p.hcl" ] || { echo unreadable; exit 1; }
+	h=$(sha256sum < "$d/$p.hcl" | cut -d ' ' -f 1)
+	[ "${#h}" -eq 64 ] || { echo unreadable; exit 1; }
+	printf 'policy-sha256 %s %s\n' "$p" "$h"
+done) || { echo unreadable; exit 0; }
 echo ok
-{
-	grep -v '^#' "$f" | grep -v '^[[:space:]]*$'
-	for p in $(awk -F '\t' '$1 == "policy" { print $2 }' "$f"); do
-		printf 'policy-sha256 %s %s\n' "$p" "$(sha256sum < "$d/$p.hcl" | cut -d ' ' -f 1)"
-	done
-} | sort -u
+{ grep -v '^#' "$f" | grep -v '^[[:space:]]*$'; [ -z "$sums" ] || printf '%s\n' "$sums"; } | sort -u
 EOF
 }
 # The items this image has that the base had not: what the provisioner adds,
