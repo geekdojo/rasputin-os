@@ -67,6 +67,11 @@
 #      records unchanged both times. The provisioner's record carries a fifth
 #      line, author, which is present in every case boot 2 checks
 #      (geekdojo/geekdojo-brain#1132).
+#      When this image's provision.tsv has an item, or a policy text, the
+#      base's has not (PROV_DELTA=yes, see THE BASE'S STORE STATE), the
+#      provisioner adds it to the base's store on the first start and records
+#      applied, and the second start's unchanged
+#      (geekdojo/geekdojo-brain#1173: rasputin-app-cert-tune).
 #      A store's roll-forward (geekdojo/geekdojo-brain#1132, TC-1132-26):
 #      when the base's store has data and the base's init.json has no
 #      rasputin-author role (MIGRATE_WANT=yes, see THE BASE'S STORE STATE),
@@ -188,8 +193,11 @@
 # change before the power-off, and expects what the scripts decide from them.
 # A third fact says whether boot 2 rolls the store forward (#1132): the
 # base's store has data and the base's own init.json, which initialised it,
-# has no role-rasputin-author (MIGRATE_WANT). Never from the base's version
-# string.
+# has no role-rasputin-author (MIGRATE_WANT). A fourth says whether the
+# provisioner has anything to add: the base's provision.tsv items and the
+# sha256 of the policy files they name, read in boot 1, against the same of
+# this image, read in boot 2; any item of this image's the base lacks is
+# PROV_DELTA=yes. Never from the base's version string.
 #
 # WHAT IT DOES NOT PROVE. `virt` is not a Pi: the EEPROM bootloader, config.txt
 # kernel selection and the real tryboot flag are emulated by reading the same
@@ -543,6 +551,32 @@ move_sequence() {
 running_id() { ssh_guest 'echo "$(uname -r) $(uname -v)"' 2>/dev/null; }
 cmdline_slot() { ssh_guest 'cat /proc/cmdline' 2>/dev/null | tr ' ' '\n' | sed -n 's/^rauc\.slot=//p'; }
 guest_yes() { if ssh_guest "$1" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+# The store provisioner's input (#1173): "ok" and then, sorted, every item of
+# /etc/rasputin/openbao/provision.tsv (no comment or blank lines) and a
+# "policy-sha256 <name> <sum>" line for each policy file an item names. noprov
+# when the file is absent; unreadable when it, or a policy file it names,
+# cannot be read.
+prov_items() {
+	ssh_guest 'sh -s' 2>/dev/null <<'EOF' | tr -d '\r'
+f=/etc/rasputin/openbao/provision.tsv
+d=/usr/share/rasputin/openbao-policy
+if [ ! -e "$f" ]; then echo noprov; exit 0; fi
+[ -r "$f" ] || { echo unreadable; exit 0; }
+for p in $(awk -F '\t' '$1 == "policy" { print $2 }' "$f"); do
+	[ -r "$d/$p.hcl" ] || { echo unreadable; exit 0; }
+done
+echo ok
+{
+	grep -v '^#' "$f" | grep -v '^[[:space:]]*$'
+	for p in $(awk -F '\t' '$1 == "policy" { print $2 }' "$f"); do
+		printf 'policy-sha256 %s %s\n' "$p" "$(sha256sum < "$d/$p.hcl" | cut -d ' ' -f 1)"
+	done
+} | sort -u
+EOF
+}
+# The items this image has that the base had not: what the provisioner adds,
+# or rewrites (a policy whose text differs), on boot 2's first start.
+prov_new_items() { printf '%s\n' "$2" | sed 1d | while IFS= read -r l; do printf '%s\n' "$1" | grep -qxF -- "$l" || printf '%s\n' "$l"; done; }
 
 # ------------------------------------------------------------------ setup ----
 echo "== setup"
@@ -660,6 +694,14 @@ case "$STORE_WANT:$BASE_AUTHOR" in
 	present:noauthor|present:noinit) MIGRATE_WANT=yes ;;
 	present:author|empty:*) MIGRATE_WANT=no ;;
 	*) die "the base $OLD_VERSION's init.json could not be read over SSH (got '${BASE_AUTHOR:-<nothing>}'), so whether boot 2 rolls its store forward is unknown" ;;
+esac
+# What the store's provisioner has to add on boot 2 (#1173): the base's
+# provision.tsv items, compared with this image's in boot 2.
+BASE_PROV="$(prov_items)"
+echo "base provision.tsv on $OLD_VERSION: $(printf '%s' "${BASE_PROV:-<unread>}" | head -1), $(printf '%s\n' "$BASE_PROV" | sed 1d | grep -c .) items"
+case "$(printf '%s' "$BASE_PROV" | head -1)" in
+	ok | noprov) ;;
+	*) die "the base $OLD_VERSION's provision.tsv or a policy it names could not be read over SSH (got '$(printf '%s' "${BASE_PROV:-<nothing>}" | head -1)'), so whether boot 2's provisioner applies anything is unknown" ;;
 esac
 # What boot 2's identity database first-boot record must say (TC-974-27,
 # F-974-10), amd64 only: arm64 masks the identity units. A base that carries
@@ -907,8 +949,10 @@ if boot 2; then
 			# its first start (applied); every other run finds nothing to add.
 			# #1132: so does a store rolled forward on this boot, whose first
 			# start after the move-aside initialised it from this image.
+			# #1173: so does a base's store when this image's provision.tsv
+			# items or policy texts differ from the base's (PROV_DELTA).
 			_pw=unchanged
-			{ [ "$STORE_WANT" = empty ] || [ "$MIGRATE_WANT" = yes ]; } && [ "$_w" = "first start" ] && _pw=applied
+			{ [ "$STORE_WANT" = empty ] || [ "$MIGRATE_WANT" = yes ] || [ "$PROV_DELTA" = yes ]; } && [ "$_w" = "first start" ] && _pw=applied
 			expect "boot 2 $_w: (12) the provisioner's record says $_pw" "$_pw" "$(kv prov_record_outcome "$_t")"
 			expect "boot 2 $_w: (12) the provisioner's record is 0600 root" "-rw------- 0 0" "$(kv prov_record_mode "$_t")"
 			expect "boot 2 $_w: (12) the provisioner's record holds exactly the five contract lines" "outcome,boot_id,run_id,reason,author," "$(kv prov_record_keys "$_t")"
@@ -952,6 +996,18 @@ if boot 2; then
 		while [ "$(guest_yes 'test -s /run/rasputin-store-provision/outcome && [ -z "$(systemctl show rasputin-store-provision.service -p Job --value)" ]')" != yes ] && [ "$_i" -lt "$STORE_TRIES" ]; do
 			_i=$((_i + 1)); sleep 2
 		done
+		# PROV_DELTA (THE BASE'S STORE STATE): does this image's
+		# provision.tsv hold an item, or a policy text, the base's, read in
+		# boot 1, did not.
+		IMAGE_PROV="$(prov_items)"
+		if [ "$(printf '%s' "$IMAGE_PROV" | head -1)" = ok ]; then
+			_pn="$(prov_new_items "$BASE_PROV" "$IMAGE_PROV")"
+			if [ -n "$_pn" ]; then PROV_DELTA=yes; else PROV_DELTA=no; fi
+			pass "boot 2: this image's provision.tsv read; items the base lacks: $(printf '%s' "${_pn:-none}" | tr '\t\n' ' |')"
+		else
+			PROV_DELTA=unknown
+			fail "boot 2: this image's provision.tsv or a policy it names could not be read over SSH (got '$(printf '%s' "${IMAGE_PROV:-<nothing>}" | head -1)')"
+		fi
 		S1="$(store_checks)"
 		assert_store "first start" "$S1"
 		# (10) A second start, pulled by the api: the store is stopped and the
