@@ -1,3 +1,3 @@
-# From https://github.com/geekdojo/rasputin-control-plane/releases/tag/v2026.11.4-dev.245 (*.hash assets)
-sha256  6d34eb706c40162bd52e264fa989dc6785ef0a99c0ffbe1fd30b1d3b15c2217c  rasputin-agent-2026.11.4-dev.245-linux-amd64.tar.gz
-sha256  739e6fa2f15b256fd85b35a9cfd4d586ec13d6aeb959bce15d8b88b1ac132a6a  rasputin-agent-2026.11.4-dev.245-linux-arm64.tar.gz
+# From https://github.com/geekdojo/rasputin-control-plane/releases/tag/v2026.11.4-dev.246 (*.hash assets)
+sha256  59f7a77f58c8dddde811800c3d199ef5279f94e0be5581dadb221158942f77a7  rasputin-agent-2026.11.4-dev.246-linux-amd64.tar.gz
+sha256  df6e7ec0a43bbe273ecb8912e76e8b29deb2ce23a14f096d8933b770fcb482d6  rasputin-agent-2026.11.4-dev.246-linux-arm64.tar.gz
