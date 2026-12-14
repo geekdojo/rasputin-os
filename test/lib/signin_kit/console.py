@@ -53,6 +53,16 @@ from .transport import Redirect
 SESSION_COOKIE = "__Host-rasputin-session"
 CALLBACK_PATH = "/api/auth/callback"
 LAUNCHER_PATH = "/login"
+# A console with a Profile page sends a sign-in method's return there, not to
+# its launcher, and lists the account's own sign-in methods at
+# CREDENTIALS_PATH (cp auth/signin.go ConsoleLanding's MethodDone,
+# api/me_handlers.go handleProfileCredentials, ui/app/(authed)/profile).
+# All three shipped together in control-plane 2026.11.4-dev.247
+# (rasputin-control-plane #655, #656 and #658, geekdojo/geekdojo-brain#951).
+# Which one a console runs is read from it: whether it serves PROFILE_PATH
+# (200) or answers 404, never its version (geekdojo/geekdojo-brain#1012).
+PROFILE_PATH = "/profile"
+CREDENTIALS_PATH = "/api/me/credentials"
 ACTION_START = "/api/auth/signin?action="
 SIGNIN_PATH = "/api/auth/signin"
 SIGNUP_PATH = "/api/auth/signup"
@@ -189,6 +199,9 @@ class ConsoleClient:
         self.host = urllib.parse.urlsplit(self.origin).hostname
         self._route = methods_route
         self._methods = dict(methods)
+        # The action under way: where its return must land, its method, and
+        # the method's credentials before it (on a console with Profile).
+        self._landing = self._method = self._before = None
 
     def _url(self, path):
         return self.origin + path
@@ -225,6 +238,9 @@ class ConsoleClient:
         """POST the sign-in-methods route with the method for `kind`, GET its
         `next` in the same jar, and follow it to the door's fresh sign-in."""
         method = self._methods[kind]
+        self._landing, self._method, self._before = self._action_landing(trace), method, None
+        if self._landing == PROFILE_PATH:
+            self._before = self._credentials(method, "before the method was added")
         call = f"POST {self._route}"
         response = self._post_json(call, self._route, {"method": method})
         if response.status == 409:
@@ -241,6 +257,46 @@ class ConsoleClient:
             raise FactFailed(f"The door refused the action {method} forwarded ({page.page_id})"
                              + (f": {said}" if said else "."), fact="kc_action", page_id=page.page_id)
         return trace.see(outcome), ACTION
+
+    def _action_landing(self, trace):
+        """Where this console sends a sign-in method's return, read from the
+        console before the action starts: Profile when it serves its Profile
+        page (GET /profile answers 200), the launcher when it has none (404).
+        Any other answer leaves it unknown, which is Inconclusive."""
+        call = "GET " + PROFILE_PATH
+        response = self._t.request("GET", self._url(PROFILE_PATH))
+        if response.status == 200:
+            landing = PROFILE_PATH
+        elif response.status == 404:
+            landing = LAUNCHER_PATH
+        else:
+            raise Inconclusive(f"The console answered {call} with HTTP {response.status}, so where a sign-in "
+                               f"method's return lands is unknown.", http_status=response.status)
+        trace.note("action_landing", landing)
+        return landing
+
+    def _credentials(self, method, when):
+        """GET the account's own sign-in methods with the session in the jar:
+        the (id, createdAt) of each one of kind `method`. Anything but a 200
+        with a list of methods fails the fact; a 5xx is Inconclusive."""
+        call = "GET " + CREDENTIALS_PATH
+        response = self._t.request("GET", self._url(CREDENTIALS_PATH))
+        if response.status >= 500:
+            raise Inconclusive(f"The console answered {call} with HTTP {response.status}.",
+                               http_status=response.status)
+        if response.status != 200:
+            raise FactFailed(f"The console answered {call} with HTTP {response.status} {when}.",
+                             fact="method listed", http_status=response.status)
+        try:
+            listed = json.loads(response.body)
+        except ValueError as err:
+            raise FactFailed(f"The console answered {call} 200 with no JSON {when}.", fact="method listed") from err
+        if not isinstance(listed, list) or not all(
+                isinstance(c, dict) and isinstance(c.get("id"), str) and c["id"]
+                and isinstance(c.get("kind"), str) and isinstance(c.get("createdAt"), int) for c in listed):
+            raise FactFailed(f"The console answered {call} 200 with no list of sign-in methods {when}.",
+                             fact="method listed")
+        return {(c["id"], c["createdAt"]) for c in listed if c["kind"] == method}
 
     def _post_json(self, call, path, payload):
         """POST payload as JSON to path: a 5xx is Inconclusive and the
@@ -325,15 +381,29 @@ class ConsoleClient:
         location = urllib.parse.urljoin(self.origin + "/", answer.header("Location") or "")
         landed = Redirect(location)
         key = landed.params.get("signin")
-        if answer.status != 303 or landed.target != self._url(LAUNCHER_PATH) or key:
+        # A sign-in lands on the launcher; an action's return lands where the
+        # console said before it started (_action_landing).
+        want = LAUNCHER_PATH
+        if pending == ACTION:
+            if self._landing is None:
+                raise Inconclusive("An action's return came back with no landing read from the console.")
+            want = self._landing
+        page = "Profile" if want == PROFILE_PATH else "launcher"
+        if answer.status != 303 or landed.target != self._url(want) or key:
             raise FactFailed("The console answered the door's return with "
-                             + (f"signin={key}" if key else f"HTTP {answer.status} and no launcher")
+                             + (f"signin={key}" if key else f"HTTP {answer.status} and no {page}")
                              + ".", fact="console callback", http_status=answer.status)
         session = _set_cookie(answer, SESSION_COOKIE)
         if pending == ACTION:
             if session:
                 raise FactFailed("The action's return set a console session, and an action mints none.",
                                  fact="action return")
+            if want == PROFILE_PATH:
+                added = self._credentials(self._method, "after the method's return") - self._before
+                if not added:
+                    raise FactFailed(f"The console's {CREDENTIALS_PATH} lists no new {self._method} after the "
+                                     f"method's return.", fact="method listed")
+                trace.note("method_listed", self._method)
             return
         if not session:
             raise FactFailed("The console's callback set no session cookie.", fact="session")

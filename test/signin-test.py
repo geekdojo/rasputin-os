@@ -1631,9 +1631,23 @@ class ConsoleFake:
         self.counter, self.me_calls = 0, 0
         self.username, self.state, self.in_action, self.pending_action = None, None, False, None
         self.roles = []
+        self.profile_gets, self.credential_reads = 0, []
         # Knobs for the refusals.
         self.start_refusal = self.callback_key = self.launch = self.me_status = self.me_name = None
         self.no_session = self.action_sets_session = self.grant_on_action = False
+        # A console with Profile (cp 2026.11.4-dev.247 on) serves GET /profile,
+        # sends a method's return there and lists methods at
+        # /api/me/credentials; one without answers 404 to both and returns to
+        # /login. action_landing and profile_status override the one fact each;
+        # credentials_drop keeps an added method off the list.
+        self.serves_profile = True
+        self.action_landing = self.profile_status = self.credentials_status = None
+        self.credentials_drop = False
+        self.creds = {}
+        # A credentials body that replaces the list, for the shape checks.
+        self.credentials_body = None
+        # Where a sign-in's return lands (the launcher), overridable.
+        self.signin_landing = None
         self.action_status = "success"
         self.end_on_logout = True
         # Door busy (the api door's one credential post per source): how many
@@ -1721,6 +1735,21 @@ class ConsoleFake:
             return 303, [("Location", "/login" + (f"?signin={key}" if key else ""))], b""
         session = cookies.get(SESSION993)
         live = session in self.sessions and session not in self.ended
+        if method == "GET" and path == "/profile":
+            self.profile_gets += 1
+            status = self.profile_status or (200 if self.serves_profile else 404)
+            return status, [("Content-Type", "text/html")], b"<html><body>page</body></html>"
+        if method == "GET" and path == "/api/me/credentials":
+            self.credential_reads.append(live)
+            if self.credentials_status:
+                return self.credentials_status, [], b'{"error":"x"}'
+            if not self.serves_profile:
+                return 404, [], b'{"error":"not found"}'
+            if not live:
+                return 401, [], b'{"error":"auth required"}'
+            if self.credentials_body is not None:
+                return 200, [], self.credentials_body
+            return 200, [], json.dumps(self.creds.get(self.sessions[session], [])).encode()
         if method == "GET" and path in ("/api/auth/signin", "/api/auth/signup") and "action" not in q:
             if self.start_refusal:
                 return launcher(self.start_refusal)
@@ -1781,7 +1810,15 @@ class ConsoleFake:
                 if self.reset_sets_session:
                     headers.append(("Set-Cookie", f"{SESSION993}=session-from-a-reset-992; Path=/; Secure"))
                 return 303, headers, b""
-            headers = [("Location", "/login"), ("Set-Cookie", f"{PENDING993}=; Path=/; Max-Age=0; Secure")]
+            landing = self.signin_landing or "/login"
+            if self.in_action:
+                landing = self.action_landing or ("/profile" if self.serves_profile else "/login")
+                if self.action_status == "success" and not self.credentials_drop and self.pending_action:
+                    self.counter += 1
+                    self.creds.setdefault(self.username, []).append(
+                        {"id": f"cred-{self.counter:08d}", "kind": self.pending_action[len("add_"):],
+                         "label": "x", "createdAt": 1765670000000 + self.counter, "removable": True})
+            headers = [("Location", landing), ("Set-Cookie", f"{PENDING993}=; Path=/; Max-Age=0; Secure")]
             if self.in_action and self.grant_on_action:
                 self.ended |= set(self.sessions)
             if (not self.in_action and not self.no_session) or (self.in_action and self.action_sets_session):
@@ -1989,8 +2026,11 @@ class ConsolePath(unittest.TestCase):
         self.assertIn("rasputin-door-refusal", out)
 
     # TC-993-05: an action's return mints no session and is not read with /me.
+    # On a console with no Profile (no session read after the return), the
+    # grant ending the enrolment's session fails nothing.
     def test_tc_993_05_the_grant_ending_sessions_does_not_fail_the_enrol(self):
         self.create()
+        self.fake.serves_profile = False
         self.fake.grant_on_action = True
         self.fake.script([P993["login"], None, P993["login"], P993["config-totp"], None])
         me_before = self.fake.me_calls
@@ -2002,6 +2042,17 @@ class ConsolePath(unittest.TestCase):
         self.assertIn(self.account()["console_session"], self.fake.ended)
         self.assertTrue(self.account()["totp_secret"])
 
+    def test_tc_993_05_with_profile_an_ended_session_cannot_list_the_method_and_fails(self):
+        # A console with Profile confirms the method on the enrolment's own
+        # session, which an enrolment must not end (boot-smoke.sh's session check).
+        self.create()
+        self.fake.grant_on_action = True
+        self.fake.script([P993["login"], None, P993["login"], P993["config-totp"], None])
+        code, out = self.go("enrol", "totp")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL fact=method listed: The console answered GET /api/me/credentials with HTTP 401 "
+                      "after the method's return.", out)
+
     def test_tc_993_05_an_action_return_that_sets_a_session_fails(self):
         self.create()
         self.fake.action_sets_session = True
@@ -2009,6 +2060,108 @@ class ConsolePath(unittest.TestCase):
         code, out = self.go("enrol", "recovery-codes")
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL fact=action return:", out)
+
+    # The landing of a sign-in method's return, read from the console under
+    # test (geekdojo/geekdojo-brain#951; never its version, #1012): Profile on
+    # a console that serves /profile, the launcher on one that answers 404.
+    def enrol_codes(self):
+        self.fake.script([P993["login"], None, P993["login"], P993["codes"], None])
+        return self.go("enrol", "recovery-codes")
+
+    def test_951_a_console_with_profile_lands_the_return_on_profile_and_lists_the_method(self):
+        self.create()
+        code, out = self.enrol_codes()
+        self.assertEqual(code, 0, out)
+        self.assertIn("action_landing=/profile; method_listed=recovery_codes;", out)
+        self.assertEqual(self.fake.profile_gets, 1)
+        # Read before the action and after its return, on the live session.
+        self.assertEqual(self.fake.credential_reads, [True, True])
+
+    def test_951_a_console_without_profile_lands_the_return_on_the_launcher(self):
+        self.create()
+        self.fake.serves_profile = False
+        code, out = self.enrol_codes()
+        self.assertEqual(code, 0, out)
+        self.assertIn("action_landing=/login;", out)
+        self.assertNotIn("method_listed", out)
+        self.assertEqual(self.fake.credential_reads, [])
+
+    def test_951_a_console_with_profile_that_returns_to_the_launcher_fails(self):
+        for landing in ("/login", "/", "/profile/elsewhere"):
+            with self.subTest(landing=landing):
+                self.create()
+                self.fake.action_landing = landing
+                code, out = self.enrol_codes()
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL fact=console callback: The console answered the door's return with "
+                              "HTTP 303 and no Profile.", out)
+
+    def test_951_a_console_without_profile_that_returns_to_profile_fails(self):
+        for landing in ("/profile", "/"):
+            with self.subTest(landing=landing):
+                self.create()
+                self.fake.serves_profile = False
+                self.fake.action_landing = landing
+                code, out = self.enrol_codes()
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL fact=console callback: The console answered the door's return with "
+                              "HTTP 303 and no launcher.", out)
+
+    def test_951_a_sign_in_that_lands_on_profile_fails(self):
+        self.fake.signin_landing = "/profile"
+        self.fake.script([P993["register"], P993["codes"], None])
+        code, out = self.go("create-account")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL fact=console callback: The console answered the door's return with "
+                      "HTTP 303 and no launcher.", out)
+
+    def test_951_a_profile_probe_that_is_neither_200_nor_404_is_inconclusive(self):
+        for status in (302, 401, 403, 500):
+            with self.subTest(status=status):
+                self.create()
+                self.fake.profile_status = status
+                code, out = self.enrol_codes()
+                self.assertEqual(code, 2, out)
+                self.assertIn("INCONCLUSIVE", out)
+                if status < 500:
+                    self.assertIn(f"The console answered GET /profile with HTTP {status}, so where a sign-in "
+                                  "method's return lands is unknown.", out)
+
+    def test_951_a_method_missing_from_the_list_after_its_return_fails(self):
+        self.create()
+        # One of the same kind already listed does not stand in for the new one.
+        self.fake.creds[self.account()["username"]] = [
+            {"id": "cred-old", "kind": "recovery_codes", "label": "x", "createdAt": 1, "removable": True}]
+        self.fake.credentials_drop = True
+        code, out = self.enrol_codes()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL fact=method listed: The console's /api/me/credentials lists no new recovery_codes "
+                      "after the method's return.", out)
+
+    def test_951_a_credentials_read_refused_or_unreadable_fails(self):
+        for status, want, says in ((403, 1, "FAIL fact=method listed: The console answered GET "
+                                             "/api/me/credentials with HTTP 403 before the method was added."),
+                                   (404, 1, "FAIL fact=method listed:"),
+                                   (503, 2, "INCONCLUSIVE")):
+            with self.subTest(status=status):
+                self.create()
+                self.fake.credentials_status = status
+                code, out = self.enrol_codes()
+                self.assertEqual(code, want, out)
+                self.assertIn(says, out)
+
+    def test_951_a_credentials_list_of_the_wrong_shape_fails(self):
+        bodies = (b'{"credentials": []}', b'not json', b'[{"id": "x", "kind": "recovery_codes", "createdAt": "1"}]',
+                  b'[{"id": "", "kind": "recovery_codes", "createdAt": 1}]', b'[{"kind": "recovery_codes", "createdAt": 1}]',
+                  b'[{"id": "x", "kind": 7, "createdAt": 1}]', b'["x"]')
+        for body in bodies:
+            with self.subTest(body=body):
+                self.create()
+                self.fake.credentials_body = body
+                code, out = self.enrol_codes()
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL fact=method listed: The console answered GET /api/me/credentials 200 with no ", out)
+                self.assertIn(" before the method was added.", out)
 
     # TC-993-06: sign-out.
     def test_tc_993_06_sign_out_posts_logout_and_me_then_answers_401(self):
