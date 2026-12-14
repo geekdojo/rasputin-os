@@ -1644,6 +1644,8 @@ class ConsoleFake:
         self.action_landing = self.profile_status = self.credentials_status = None
         self.credentials_drop = False
         self.creds = {}
+        # A credentials body that replaces the list, for the shape checks.
+        self.credentials_body = None
         # Where a sign-in's return lands (the launcher), overridable.
         self.signin_landing = None
         self.action_status = "success"
@@ -1745,6 +1747,8 @@ class ConsoleFake:
                 return 404, [], b'{"error":"not found"}'
             if not live:
                 return 401, [], b'{"error":"auth required"}'
+            if self.credentials_body is not None:
+                return 200, [], self.credentials_body
             return 200, [], json.dumps(self.creds.get(self.sessions[session], [])).encode()
         if method == "GET" and path in ("/api/auth/signin", "/api/auth/signup") and "action" not in q:
             if self.start_refusal:
@@ -2145,6 +2149,19 @@ class ConsolePath(unittest.TestCase):
                 code, out = self.enrol_codes()
                 self.assertEqual(code, want, out)
                 self.assertIn(says, out)
+
+    def test_951_a_credentials_list_of_the_wrong_shape_fails(self):
+        bodies = (b'{"credentials": []}', b'not json', b'[{"id": "x", "kind": "recovery_codes", "createdAt": "1"}]',
+                  b'[{"id": "", "kind": "recovery_codes", "createdAt": 1}]', b'[{"kind": "recovery_codes", "createdAt": 1}]',
+                  b'[{"id": "x", "kind": 7, "createdAt": 1}]', b'["x"]')
+        for body in bodies:
+            with self.subTest(body=body):
+                self.create()
+                self.fake.credentials_body = body
+                code, out = self.enrol_codes()
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL fact=method listed: The console answered GET /api/me/credentials 200 with no ", out)
+                self.assertIn(" before the method was added.", out)
 
     # TC-993-06: sign-out.
     def test_tc_993_06_sign_out_posts_logout_and_me_then_answers_401(self):
