@@ -1634,6 +1634,9 @@ class ConsoleFake:
         # Knobs for the refusals.
         self.start_refusal = self.callback_key = self.launch = self.me_status = self.me_name = None
         self.no_session = self.action_sets_session = self.grant_on_action = False
+        # Where an action's return lands: Profile, as the console sends it
+        # (cp auth/signin.go ConsoleLanding).
+        self.action_landing = "/profile"
         self.action_status = "success"
         self.end_on_logout = True
         # Door busy (the api door's one credential post per source): how many
@@ -1781,7 +1784,8 @@ class ConsoleFake:
                 if self.reset_sets_session:
                     headers.append(("Set-Cookie", f"{SESSION993}=session-from-a-reset-992; Path=/; Secure"))
                 return 303, headers, b""
-            headers = [("Location", "/login"), ("Set-Cookie", f"{PENDING993}=; Path=/; Max-Age=0; Secure")]
+            headers = [("Location", self.action_landing if self.in_action else "/login"),
+                       ("Set-Cookie", f"{PENDING993}=; Path=/; Max-Age=0; Secure")]
             if self.in_action and self.grant_on_action:
                 self.ended |= set(self.sessions)
             if (not self.in_action and not self.no_session) or (self.in_action and self.action_sets_session):
@@ -2009,6 +2013,19 @@ class ConsolePath(unittest.TestCase):
         code, out = self.go("enrol", "recovery-codes")
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL fact=action return:", out)
+
+    def test_tc_993_05_an_action_return_that_lands_anywhere_but_profile_fails(self):
+        # The console sends a sign-in method's return to Profile (cp
+        # ConsoleLanding); the launcher, the old landing, is now a failure.
+        for landing in ("/login", "/", "/profile/elsewhere"):
+            with self.subTest(landing=landing):
+                self.create()
+                self.fake.action_landing = landing
+                self.fake.script([P993["login"], None, P993["login"], P993["codes"], None])
+                code, out = self.go("enrol", "recovery-codes")
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL fact=console callback: The console answered the door's return with "
+                              "HTTP 303 and no Profile.", out)
 
     # TC-993-06: sign-out.
     def test_tc_993_06_sign_out_posts_logout_and_me_then_answers_401(self):

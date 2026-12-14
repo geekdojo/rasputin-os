@@ -53,6 +53,10 @@ from .transport import Redirect
 SESSION_COOKIE = "__Host-rasputin-session"
 CALLBACK_PATH = "/api/auth/callback"
 LAUNCHER_PATH = "/login"
+# Where a sign-in method's return sends the browser: Profile, not the
+# launcher (cp auth/signin.go ConsoleLanding, MethodDone; moved there by
+# rasputin-control-plane #655 and #658 for geekdojo/geekdojo-brain#951).
+PROFILE_PATH = "/profile"
 ACTION_START = "/api/auth/signin?action="
 SIGNIN_PATH = "/api/auth/signin"
 SIGNUP_PATH = "/api/auth/signup"
@@ -325,9 +329,11 @@ class ConsoleClient:
         location = urllib.parse.urljoin(self.origin + "/", answer.header("Location") or "")
         landed = Redirect(location)
         key = landed.params.get("signin")
-        if answer.status != 303 or landed.target != self._url(LAUNCHER_PATH) or key:
+        # A sign-in lands on the launcher; an action's return lands on Profile.
+        want, page = (PROFILE_PATH, "Profile") if pending == ACTION else (LAUNCHER_PATH, "launcher")
+        if answer.status != 303 or landed.target != self._url(want) or key:
             raise FactFailed("The console answered the door's return with "
-                             + (f"signin={key}" if key else f"HTTP {answer.status} and no launcher")
+                             + (f"signin={key}" if key else f"HTTP {answer.status} and no {page}")
                              + ".", fact="console callback", http_status=answer.status)
         session = _set_cookie(answer, SESSION_COOKIE)
         if pending == ACTION:
