@@ -153,8 +153,14 @@ case "$1 ${2:-}" in
 		printf 'No value found at %s\n' "$3" >&2
 		exit 2 ;;
 	"write sys/mounts/"*|"write auth/cert/certs/"*|"write sys/policies/acl/"*)
+		# A refused write answers FAKE_REFUSE_CODE (403 when unset), or, for
+		# none, nothing the client can read a status from.
 		case " $FAKE_REFUSE " in *" $2 "*)
-			printf 'Error writing data to %s: Error making API request.\n\nCode: 403. Errors:\n\n* permission denied\n' "$2" >&2; exit 2 ;;
+			case "${FAKE_REFUSE_CODE:-403}" in
+				none) printf 'Error writing data to %s: context deadline exceeded\n' "$2" >&2 ;;
+				*) printf 'Error writing data to %s: Error making API request.\n\nCode: %s. Errors:\n\n* refused\n' "$2" "${FAKE_REFUSE_CODE:-403}" >&2 ;;
+			esac
+			exit 2 ;;
 		esac
 		case "$2" in
 			sys/mounts/*) : > "$FAKE_STATE/mount-${2#sys/mounts/}" ;;
@@ -215,7 +221,7 @@ setup() {
 	printf '%s\n' "$BOOT_ID" > "$W/bootid"
 	: > "$W/kmsg"
 	FAKE_INVOCATION_ID=$INV FAKE_JOURNAL="" FAKE_JOURNAL_DELAY="" FAKE_HEALTH=503 FAKE_LOGIN=ok
-	FAKE_MOUNT_READ="" FAKE_REFUSE="" FAKE_LIST="" BOUND=$LONG_BOUND
+	FAKE_MOUNT_READ="" FAKE_REFUSE="" FAKE_REFUSE_CODE="" FAKE_LIST="" BOUND=$LONG_BOUND
 	FAKE_AUTHOR_LOGIN=ok FAKE_POLICY_READ=""
 }
 journal_says() { printf '%s\n' "$@" > "$STATE/journal"; }
@@ -240,7 +246,7 @@ run() {
 		FAKE_AUTHOR_LOGIN="$FAKE_AUTHOR_LOGIN" FAKE_POLICY_READ="$FAKE_POLICY_READ" \
 		FAKE_INVOCATION_ID="$FAKE_INVOCATION_ID" FAKE_JOURNAL="$FAKE_JOURNAL" FAKE_JOURNAL_DELAY="$FAKE_JOURNAL_DELAY" \
 		FAKE_HEALTH="$FAKE_HEALTH" FAKE_LOGIN="$FAKE_LOGIN" FAKE_MOUNT_READ="$FAKE_MOUNT_READ" FAKE_REFUSE="$FAKE_REFUSE" \
-		FAKE_LIST="$FAKE_LIST" "$@" \
+		FAKE_REFUSE_CODE="$FAKE_REFUSE_CODE" FAKE_LIST="$FAKE_LIST" "$@" \
 		$_cmd "$SCRIPT" "$_phase" > "$W/stdout" 2> "$W/stderr"
 	RC=$?
 	EL=$(( $(date +%s) - _t0 ))
@@ -515,9 +521,13 @@ apply_cases() {
 		ok "TC-805-20 only $listed listed: rasputin-rel-x counts as absent and is written" \
 			"$(yes_if eval '[ "$(res outcome)" = applied ] && grep -q "^write auth/cert/certs/rasputin-rel-x " "$LOG/bao"')" "$(cat "$LOG/bao")"
 	done
-	setup; run apply
-	ok "TC-805-20 role absent: exactly the role write, every value a string" \
-		"$(yes_if [ "$(grep '^write' "$LOG/bao")" = "write auth/cert/certs/rasputin-rel-x certificate=@$CREDS/store-ca.pem allowed_common_names=rasputin-rel-x token_policies=rasputin-bindable token_no_default_policy=true token_ttl=1h" ])" "$(grep '^write' "$LOG/bao")"
+	# TC-1189-08: the CommonName is the literal rasputin-rel-*, never
+	# expanded: the run's working directory holds a file the glob would
+	# match.
+	setup; : > "$W/allowed_common_names=rasputin-rel-x"
+	_here=$(pwd); cd "$W" || exit 1; run apply; cd "$_here" || exit 1
+	ok "TC-805-20 TC-1189-08 role absent: exactly the role write, every value a string, the CommonName the literal rasputin-rel-* though a file in the working directory matches it" \
+		"$(yes_if [ "$(grep '^write' "$LOG/bao")" = "write auth/cert/certs/rasputin-rel-x certificate=@$CREDS/store-ca.pem allowed_common_names=rasputin-rel-* token_policies=rasputin-bindable token_no_default_policy=true token_ttl=1h" ])" "$(grep '^write' "$LOG/bao")"
 	ok "TC-805-20 role absent: one INFO line for the change" "$(yes_if contains "<6>$TAG: added the cert role rasputin-rel-x, bound to rasputin-bindable." "$OUT")" "$OUT"
 	setup; FAKE_REFUSE=auth/cert/certs/rasputin-rel-x; run apply
 	ok "TC-805-20 role write refused: failed, exit 1, the reason naming the path and 403" \
@@ -632,13 +642,15 @@ write auth/cert/certs/rasputin-app-cert-tune certificate=@$CREDS/store-ca.pem al
 		done
 	done
 
-	# On a store with the author role, each refusal is failed, naming the item.
-	for refuse in sys/mounts/rasputin-app-keys sys/policies/acl/rasputin-app-keys auth/cert/certs/rasputin-app-keys; do
+	# On a store with the author role, an engine or policy refusal is
+	# failed, naming the item (TC-1189-33: a role write's 403 is stale, in
+	# stale_cases below).
+	for refuse in sys/mounts/rasputin-app-keys sys/policies/acl/rasputin-app-keys; do
 		shipped_store "$NEW_ROLES"; FAKE_REFUSE=$refuse; run pre; run apply
-		ok "TC-1084-34 a refused write to $refuse: apply exits 1, failed, naming the write and its 403" \
+		ok "TC-1084-34 TC-1189-33 a refused write to $refuse: apply exits 1, failed, naming the write and its 403" \
 			"$(yes_if eval '[ "$RC" = 1 ] && [ "$(res outcome)" = failed ] && contains "refused rasputin-author'"'"'s write to $refuse (HTTP 403)" "$(res reason)"')" "rc=$RC $(res reason)"
 		run record INVOCATION_ID=$INV
-		ok "TC-1084-34 a refused write to $refuse: the record is failed and the line <3>, naming it" \
+		ok "TC-1084-34 TC-1189-33 a refused write to $refuse: the record is failed and the line <3>, naming it" \
 			"$(yes_if eval '[ "$(rec outcome)" = failed ] && contains "<3>$TAG: outcome=failed changed=0 reason=" "$OUT" && contains "$refuse" "$OUT"')" "$OUT"
 	done
 	shipped_store "$NEW_ROLES"; FAKE_AUTHOR_LOGIN=refuse; run pre; run apply
@@ -672,6 +684,71 @@ an engine named the bare prefix|engine\trasputin-app-\ttransit\n|outside rasputi
 an unknown kind|secret\trasputin-app-x\n|unknown kind
 a duplicate engine|engine\trasputin-app-x\ttransit\nengine\trasputin-app-x\ttransit\n|repeats
 EOF_APP
+}
+
+# --- TC-1189-33: an author role write answered 403 is stale ------------------
+# (geekdojo/geekdojo-brain#1189, F-1189-28). The store's stored author text
+# refused a role this release lists: the run records applied or unchanged, by
+# what it changed, with author=stale and the stale reason at <6>, writes no
+# later role, and the record phase passes stale through.
+stale_reason() { printf "This secrets store's author identity predates this release's policy form, so it refused the role %s; the api rolls the store forward when the store holds no app keys." "$1"; }
+stale_cases() {
+	# applied: a fresh store, the first role refused.
+	shipped_store "$NEW_ROLES"; FAKE_REFUSE=auth/cert/certs/rasputin-app-keys; run pre; run apply
+	_l="TC-1189-33 a fresh store whose author refuses the role rasputin-app-keys (HTTP 403)"
+	ok "$_l: apply exits 0, applied changed=3 (the engine and the two policies), author=stale" \
+		"$(yes_if eval '[ "$RC" = 0 ] && [ "$(res outcome)" = applied ] && [ "$(res changed)" = 3 ] && [ "$(res author)" = stale ]')" "rc=$RC $(cat "$WORK/result" 2>&1) $(cat "$W/stderr")"
+	ok "$_l: the reason is the stale sentence naming the role" \
+		"$(yes_if [ "$(res reason)" = "$(stale_reason rasputin-app-keys)" ])" "$(res reason)"
+	ok "$_l: the engine and both policy writes came before the refused role write, and no later role write was tried" \
+		"$(yes_if [ "$(grep '^write' "$LOG/bao" | cut -d' ' -f2)" = "sys/mounts/rasputin-app-keys
+sys/policies/acl/rasputin-app-keys
+sys/policies/acl/rasputin-app-cert-tune
+auth/cert/certs/rasputin-app-keys" ])" "$(grep '^write' "$LOG/bao")"
+	run record INVOCATION_ID=$INV
+	_ra_want=stale
+	record_author "$_l" stale
+	ok "$_l: the record says applied, and the line is <6> with the stale sentence" \
+		"$(yes_if eval '[ "$(rec outcome)" = applied ] && [ "$OUT" = "<6>$TAG: outcome=applied changed=3 reason=\"$(stale_reason rasputin-app-keys)\"" ]')" "$OUT"
+	# unchanged: a 2026.11.3-shaped store, everything in place but the
+	# cert-tune role, which its author refuses.
+	shipped_store "$NEW_ROLES
+rasputin-app-keys"
+	: > "$STATE/mount-rasputin-app-keys"
+	cp "$PD/rasputin-app-keys.hcl" "$STATE/policy-rasputin-app-keys"
+	cp "$PD/rasputin-app-cert-tune.hcl" "$STATE/policy-rasputin-app-cert-tune"
+	FAKE_REFUSE=auth/cert/certs/rasputin-app-cert-tune; run pre; run apply
+	_l="TC-1189-33 a store with nothing to add but the role rasputin-app-cert-tune, which its author refuses (HTTP 403)"
+	ok "$_l: apply exits 0, unchanged changed=0, author=stale, the reason naming the role" \
+		"$(yes_if eval '[ "$RC" = 0 ] && [ "$(res outcome)" = unchanged ] && [ "$(res changed)" = 0 ] && [ "$(res author)" = stale ] && [ "$(res reason)" = "$(stale_reason rasputin-app-cert-tune)" ]')" "rc=$RC $(cat "$WORK/result" 2>&1)"
+	run record INVOCATION_ID=$INV
+	record_author "$_l" stale
+	ok "$_l: the line is <6> unchanged with the stale sentence" \
+		"$(yes_if [ "$OUT" = "<6>$TAG: outcome=unchanged changed=0 reason=\"$(stale_reason rasputin-app-cert-tune)\"" ])" "$OUT"
+	# Still failed: a role write answered 500 or nothing, and a provisioner
+	# rel-role write answered 403; each names the item and its code at <3>.
+	for c in "500:auth/cert/certs/rasputin-app-keys:HTTP 500:rasputin-author's write" \
+		"none:auth/cert/certs/rasputin-app-keys:no answer:rasputin-author's write" \
+		"403:auth/cert/certs/rasputin-rel-x:HTTP 403:the provisioner's write"; do
+		_sc_code=${c%%:*}; _sc_rest=${c#*:}; _sc_path=${_sc_rest%%:*}; _sc_rest=${_sc_rest#*:}; _sc_want=${_sc_rest%%:*}; _sc_who=${_sc_rest#*:}
+		shipped_store "$NEW_ROLES"
+		[ "$_sc_path" = auth/cert/certs/rasputin-rel-x ] && printf 'role\trasputin-rel-x\trasputin-bindable\n' > "$CONFIG"
+		FAKE_REFUSE=$_sc_path FAKE_REFUSE_CODE=$_sc_code; run pre; run apply
+		_l="TC-1189-33 $_sc_who to $_sc_path answered $_sc_want"
+		ok "$_l: apply exits 1, failed, naming the write and its code" \
+			"$(yes_if eval '[ "$RC" = 1 ] && [ "$(res outcome)" = failed ] && contains "$_sc_who to $_sc_path ($_sc_want)" "$(res reason)"')" "rc=$RC $(res reason)"
+		run record INVOCATION_ID=$INV
+		_ra_want=-
+		record_author "$_l" -
+		ok "$_l: the record is failed and the line <3>, naming the write and its code" \
+			"$(yes_if eval '[ "$(rec outcome)" = failed ] && contains "<3>$TAG: outcome=failed changed=0 reason=" "$OUT" && contains "$_sc_path ($_sc_want)" "$OUT"')" "$OUT"
+	done
+	# No store-init record is read: the stale reading comes from the 403
+	# alone, the same on a store initialised by this boot or an earlier one.
+	ok "TC-1189-33 the provisioner reads no store-init record" \
+		"$(yes_if eval '! grep -q "rasputin-store-init" "$SCRIPT"')" "$(grep -n 'rasputin-store-init' "$SCRIPT")"
+	ok "TC-1189-33 the STABLE CONTRACT lists author=<present|absent|stale|->, and the record phase's comment names three values" \
+		"$(yes_if eval 'grep -qF "#     author=<present|absent|stale|->" "$SCRIPT" && grep -qF "# Only the three values apply can write; anything else is -." "$SCRIPT"')"
 }
 
 # --- TC-805-22: pre, record and stopped; the record contract ---------------------
@@ -792,6 +869,7 @@ for SH in $TEST_SHELLS; do
 	authored_cases
 	record_cases
 	author_cases
+	stale_cases
 done
 
 # --- TC-805-23: no token anywhere ----------------------------------------------

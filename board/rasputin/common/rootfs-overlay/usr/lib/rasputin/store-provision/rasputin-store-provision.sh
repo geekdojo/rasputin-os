@@ -29,6 +29,18 @@
 # author=absent forward to this release's init.json (#1132), and the next
 # start's provisioning then adds the app-key items through the author.
 #
+# A STORE WITH A STALE AUTHOR (geekdojo/geekdojo-brain#1189). The author's
+# policy text is first-boot text: a store keeps the text it was initialised
+# with. From OpenBao 2.7.4 on, a role write is checked against the typed form
+# of each parameter, and an author text from before that form refuses a role
+# this release lists with HTTP 403. That 403 is a fact about the store's
+# stored text, not a failed run: the run records applied or unchanged, by
+# what it changed, with author=stale and a sentence at <6>, and writes no
+# further role. Engines and policies come first, so their changes are kept.
+# The api rolls a store that recorded author=stale forward to this release's
+# init.json, as it does an author=absent one, when the store holds no app
+# keys. Any other refusal of a role write still fails the run.
+#
 # PHASES, in rasputin-store-provision.service's order. The unit is started by
 # openbao.service's last ExecStartPost=, once the store's run has reached
 # READY, never pulled in by its Wants= (a condition-skipped store would fail
@@ -99,10 +111,14 @@
 #     boot_id=<the kernel's boot_id, or - if unreadable>
 #     run_id=<this run's INVOCATION_ID, or - if unset>
 #     reason=<one English sentence, starting with a capital, ending with ".">
-#     author=<present|absent|->
+#     author=<present|absent|stale|->
 #   written to a temp file and renamed, and replaced on each run. author is
 #   present or absent only when apply read the store's role list in a run
 #   that then completed (#1132): whether the role list holds rasputin-author.
+#   It is stale when the list holds rasputin-author and the store refused one
+#   of the author's role writes with HTTP 403 (#1189, A STORE WITH A STALE
+#   AUTHOR above). The api reads stale from the release that carries #1189's
+#   control-plane change on; an earlier api refuses the record as unreadable.
 #   A failed run, a stopped one, one that left no result, and one with no
 #   item that needs the list record -, so a login or list failure is never
 #   read as a store with no author.
@@ -113,10 +129,13 @@
 #   lines are skipped:
 #     mount <name>            a kv-v2 mount at <name>, in rasputin-rel-*
 #     role <name> <policy>    a cert role <name> trusting the store CA,
-#                             admitting only the CommonName <name>, binding
-#                             only <policy>, token_no_default_policy, 1h ttl:
-#                             in rasputin-rel-* <policy> is rasputin-bindable,
-#                             in rasputin-app-* it is in rasputin-app-*
+#                             binding only <policy>, token_no_default_policy,
+#                             1h ttl: in rasputin-rel-* <policy> is
+#                             rasputin-bindable and the role admits any
+#                             rasputin-rel-* CommonName, sent as the literal
+#                             rasputin-rel-*; in rasputin-app-* <policy> is
+#                             in rasputin-app-* and the role admits only the
+#                             CommonName <name>
 #     engine <name> transit   a Transit engine at <name>, in rasputin-app-*
 #     policy <name>           the policy <name>, in rasputin-app-*, its text
 #                             from POLICY_DIR/<name>.hcl, which must be a
@@ -180,9 +199,9 @@ OUTCOME_KMSG="${RASPUTIN_STOREPROV_KMSG:-/dev/kmsg}"
 . "$(dirname "$0")/../outcome/outcome.sh"
 
 # result OUTCOME CHANGED REASON [AUTHOR] — the work directory's result, for
-# record and stopped. AUTHOR is present, absent or - (the default). A write
-# that fails is said on stderr (the journal); stopped then records the run
-# failed without its reason.
+# record and stopped. AUTHOR is present, absent, stale or - (the default). A
+# write that fails is said on stderr (the journal); stopped then records the
+# run failed without its reason.
 result() {
 	if ! { rm -f "$RESULT" && printf 'outcome=%s\nchanged=%s\nreason=%s\nauthor=%s\n' "$1" "$2" "$3" "${4:--}" > "$RESULT"; } 2>/dev/null; then
 		printf '<4>%s: The result could not be written to %s.\n' "$OUTCOME_TAG" "$RESULT" >&2
@@ -423,7 +442,12 @@ phase_apply() {
 	fi
 	for _r in $ROLES; do
 		if printf '%s\n' "$_list" | grep -qxF -- "$_r"; then continue; fi
-		"$BAO" write "auth/cert/certs/$_r" "certificate=@$CREDS/store-ca.pem" "allowed_common_names=$_r" \
+		# The CommonName is the literal glob rasputin-rel-*, quoted so the
+		# shell never expands it (#1189). OpenBao 2.7.3's glob form of the
+		# provisioner's policy and 2.7.4's exact form both admit that value,
+		# and only a leaf whose CommonName is in rasputin-rel-* logs in
+		# through the role.
+		"$BAO" write "auth/cert/certs/$_r" "certificate=@$CREDS/store-ca.pem" "allowed_common_names=${NS}*" \
 			"token_policies=$BINDABLE" token_no_default_policy=true token_ttl=1h >/dev/null 2>"$_err" \
 			|| { _w=$(http_code "$_err"); rm -f "$_err"; fail "The secrets store refused the provisioner's write to auth/cert/certs/$_r ($_w), $NOT_ADDED"; }
 		_changed=$((_changed + 1))
@@ -432,7 +456,7 @@ phase_apply() {
 	# Whether the store has the author, once its role list has been read
 	# (#1132). Recorded only by a run that completes: every fail below
 	# records -.
-	_author=-
+	_author=- _stale_role=""
 	if [ -n "$ROLES" ] || [ "$AITEMS" -gt 0 ]; then
 		if printf '%s\n' "$_list" | grep -qxF -- "$AUTHOR"; then _author=present; else _author=absent; fi
 	fi
@@ -446,7 +470,11 @@ phase_apply() {
 	fi
 	rm -f "$_err"
 	BAO_TOKEN=""
-	if [ -n "$_noauthor" ] && [ "$_changed" -eq 0 ]; then
+	if [ "$_author" = stale ]; then
+		_so=applied
+		[ "$_changed" -eq 0 ] && _so=unchanged
+		result "$_so" "$_changed" "This secrets store's author identity predates this release's policy form, so it refused the role $_stale_role; the api rolls the store forward when the store holds no app keys." stale
+	elif [ -n "$_noauthor" ] && [ "$_changed" -eq 0 ]; then
 		result unchanged 0 "$NO_AUTHOR" "$_author"
 	elif [ -n "$_noauthor" ]; then
 		result applied "$_changed" "The provisioner added this release's missing mounts and roles, but this secrets store was initialised before release $AUTHOR_RELEASE, so it has no identity that can add the app-key engine; app keys are unavailable on it." "$_author"
@@ -462,7 +490,8 @@ phase_apply() {
 # the provisioner's leaf: engines, then policies, then roles, so a role's
 # policy is in place before the role binds it. Reads _list (the provisioner's
 # role list) and adds to _changed. Any refusal is a failed result naming the
-# item, and exit 1.
+# item, and exit 1, except a role write answered HTTP 403: that sets _author
+# to stale and _stale_role to the role, and ends the role loop (#1189).
 apply_authored() {
 	# The provisioner's token stays out of the author's login.
 	BAO_TOKEN=$(BAO_TOKEN="" "$BAO" login -method=cert -token-only -no-store "name=$AUTHOR" 2>"$_err") && [ -n "$BAO_TOKEN" ] \
@@ -501,17 +530,27 @@ apply_authored() {
 	for _ar in $AROLES; do
 		_r=${_ar%%:*} _rp=${_ar#*:}
 		if printf '%s\n' "$_list" | grep -qxF -- "$_r"; then continue; fi
-		"$BAO" write "auth/cert/certs/$_r" "certificate=@$CREDS/store-ca.pem" "allowed_common_names=$_r" \
-			"token_policies=$_rp" token_no_default_policy=true token_ttl=1h >/dev/null 2>"$_err" \
-			|| { _w=$(http_code "$_err"); rm -f "$_err"; fail "The secrets store refused $AUTHOR's write to auth/cert/certs/$_r ($_w), $NOT_ADDED"; }
+		if ! "$BAO" write "auth/cert/certs/$_r" "certificate=@$CREDS/store-ca.pem" "allowed_common_names=$_r" \
+			"token_policies=$_rp" token_no_default_policy=true token_ttl=1h >/dev/null 2>"$_err"; then
+			_w=$(http_code "$_err"); rm -f "$_err"
+			# The store's own author text refused the role (A STORE WITH A
+			# STALE AUTHOR, above): recorded, not failed, and no later role
+			# is tried.
+			if [ "$_w" = "HTTP 403" ]; then
+				_author=stale _stale_role=$_r
+				break
+			fi
+			fail "The secrets store refused $AUTHOR's write to auth/cert/certs/$_r ($_w), $NOT_ADDED"
+		fi
 		_changed=$((_changed + 1))
 		printf '<6>%s: added the cert role %s, bound to %s.\n' "$OUTCOME_TAG" "$_r" "$_rp"
 	done
 }
 
 # record OUTCOME CHANGED PRIORITY REASON [AUTHOR] — the record, the marker
-# cleared, the line logged. AUTHOR is present, absent or - (the default). A
-# failed record write is logged by outcome_record; the line still goes out.
+# cleared, the line logged. AUTHOR is present, absent, stale or - (the
+# default). A failed record write is logged by outcome_record; the line still
+# goes out.
 # The line is unchanged by AUTHOR: it is the record's alone.
 record() {
 	# umask 077: a directory this makes is 0700.
@@ -538,9 +577,9 @@ case "${1:-}" in
 	apply) phase_apply ;;
 	record)
 		_o=$(result_field outcome) _c=$(result_field changed) _r=$(result_field reason)
-		# Only the two values apply can write; anything else is -.
+		# Only the three values apply can write; anything else is -.
 		_a=$(result_field author)
-		case "$_a" in present|absent) ;; *) _a=- ;; esac
+		case "$_a" in present|absent|stale) ;; *) _a=- ;; esac
 		case "$_o" in
 			applied|unchanged) record "$_o" "${_c:-0}" 6 "$_r" "$_a" ;;
 			failed) record failed 0 3 "$_r" ;;
