@@ -5,6 +5,11 @@
     "licence": "BSD-3-Clause"
   },
   {
+    "ref": "headscale/headscale:0.29.7@sha256:11f81665e842809db9fe3006a38c56a66e968baa5abd4bac498e86445572b970",
+    "packages": "debian",
+    "licence": "BSD-3-Clause"
+  },
+  {
     "ref": "freeradius/freeradius-server:3.2.10-alpine@sha256:01b03eb6a699683727b0bd8ae34e6b9a7bf5a9716dccd4893535a678e27dfbe2",
     "packages": "alpine",
     "licence": "GPL-2.0 and LGPL-2.1 (FreeRADIUS, FR:COPYRIGHT:18-35); Alpine packages as each records in L:",
