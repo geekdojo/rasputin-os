@@ -21,11 +21,12 @@
 #
 # One item per line, its fields separated by one TAB:
 #   mount<TAB><name>               a kv-v2 mount at <name>, in rasputin-rel-*
-#   role<TAB><name><TAB><policy>   a cert role <name> trusting the store CA,
-#                                  admitting only the CommonName <name>: in
-#                                  rasputin-rel-* binding rasputin-bindable,
-#                                  or in rasputin-app-* binding a
-#                                  rasputin-app-* policy
+#   role<TAB><name><TAB><policy>   a cert role <name> trusting the store CA:
+#                                  in rasputin-rel-* binding rasputin-bindable
+#                                  and admitting any rasputin-rel-*
+#                                  CommonName, or in rasputin-app-* binding a
+#                                  rasputin-app-* policy and admitting only
+#                                  the CommonName <name>
 #   engine<TAB><name><TAB>transit  a Transit engine at <name>, in rasputin-app-*
 #   policy<TAB><name>              the policy <name>, in rasputin-app-*, its
 #                                  text from
@@ -35,6 +36,15 @@
 # rasputin-app-* ones as rasputin-author. Anything else refuses the whole
 # file, and the run is recorded failed. Lines starting with # and blank lines
 # are skipped.
+#
+# A rasputin-rel-* role's CommonName is sent as the literal rasputin-rel-*
+# (geekdojo/geekdojo-brain#1189): OpenBao 2.7.3's glob form of the
+# provisioner's policy and 2.7.4's exact form both admit that value, and only
+# a leaf whose CommonName is in rasputin-rel-* logs in through the role.
+#
+# A store whose stored author text refuses one of the roles below with HTTP
+# 403 records author=stale, not failed, and the api rolls it forward to this
+# release's init.json when it holds no app keys (#1189).
 #
 # A store initialised before release 2026.11.3 has no rasputin-author role:
 # its rasputin-app-* items are skipped and the run is recorded unchanged, with

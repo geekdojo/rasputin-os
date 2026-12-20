@@ -89,6 +89,17 @@
 #      start shows the migrate record finished, no commit and no aside.tar,
 #      the provisioner unchanged, and one self-init line this boot. Without a
 #      migration there is no migrate record.
+#      A store with a stale author (geekdojo/geekdojo-brain#1189): when the
+#      base's store has data and an author, the base's author policy text
+#      differs from this image's, and this image's provision.tsv lists an
+#      app role the base's lacks (STALE_WANT=yes, see THE BASE'S STORE
+#      STATE), the stored author refuses that role, the provisioner records
+#      author=stale, and the api rolls the store forward as above
+#      (MIGRATE_WANT=yes). Both checks then also show exactly one
+#      applied-or-unchanged provisioner line with the stale reason this boot,
+#      and, before the second start, this boot's first terminal tune event in
+#      the api's journal is secretstore.cert_alias_tuned, logged after
+#      secretstore.migrate_committed.
 #      Then the token scan of every file under
 #      /var/lib/rasputin (but the container image stores) and every boot's
 #      journal (TC-804-22). The store runs as uid 990, its only socket is
@@ -201,7 +212,12 @@
 # provisioner has anything to add: the base's provision.tsv items and the
 # sha256 of the policy files they name, read in boot 1, against the same of
 # this image, read in boot 2; any item of this image's the base lacks is
-# PROV_DELTA=yes. Never from the base's version string.
+# PROV_DELTA=yes. A fifth, for a base whose store has data and an author
+# (#1189), says whether the stored author refuses one of this image's roles:
+# the sha256 of the base's rasputin-author.hcl, read in boot 1, against
+# this image's, read in boot 2 before any wait, with an app role in this
+# image's provision.tsv that the base's lacks (STALE_WANT=yes, which also
+# makes MIGRATE_WANT=yes). Never from the base's version string.
 #
 # WHAT IT DOES NOT PROVE. `virt` is not a Pi: the EEPROM bootloader, config.txt
 # kernel selection and the real tryboot flag are emulated by reading the same
@@ -576,6 +592,11 @@ echo ok
 { grep -v '^#' "$f" | grep -v '^[[:space:]]*$'; [ -z "$sums" ] || printf '%s\n' "$sums"; } | sort -u
 EOF
 }
+# The sha256 of the guest's /usr/share/rasputin/openbao-policy/rasputin-author.hcl
+# (#1189), or "unreadable".
+author_sum() {
+	ssh_guest 'h=$(sha256sum < /usr/share/rasputin/openbao-policy/rasputin-author.hcl 2>/dev/null | cut -d " " -f 1); if [ "${#h}" -eq 64 ]; then echo "$h"; else echo unreadable; fi' 2>/dev/null | tr -d '\r'
+}
 # The items this image has that the base had not: what the provisioner adds,
 # or rewrites (a policy whose text differs), on boot 2's first start.
 prov_new_items() { printf '%s\n' "$2" | sed 1d | while IFS= read -r l; do printf '%s\n' "$1" | grep -qxF -- "$l" || printf '%s\n' "$l"; done; }
@@ -700,6 +721,18 @@ esac
 # What the store's provisioner has to add on boot 2 (#1173): the base's
 # provision.tsv items, compared with this image's in boot 2.
 BASE_PROV="$(prov_items)"
+# The base's author policy text (#1189), compared with this image's in boot
+# 2: read only for a store with data and an author, whose author text decides
+# whether it refuses this image's roles.
+BASE_AUTHOR_SUM=none
+if [ "$STORE_WANT:$BASE_AUTHOR" = present:author ]; then
+	BASE_AUTHOR_SUM="$(author_sum)"
+	echo "base author policy on $OLD_VERSION: sha256 ${BASE_AUTHOR_SUM:-<unread>}"
+	case "$BASE_AUTHOR_SUM" in
+		[0-9a-f]*) [ "${#BASE_AUTHOR_SUM}" -eq 64 ] || die "the base $OLD_VERSION's rasputin-author.hcl could not be summed over SSH (got '$BASE_AUTHOR_SUM'), so whether boot 2's store refuses this image's roles is unknown" ;;
+		*) die "the base $OLD_VERSION's rasputin-author.hcl could not be read over SSH (got '${BASE_AUTHOR_SUM:-<nothing>}'), so whether boot 2's store refuses this image's roles is unknown" ;;
+	esac
+fi
 echo "base provision.tsv on $OLD_VERSION: $(printf '%s' "${BASE_PROV:-<unread>}" | head -1), $(printf '%s\n' "$BASE_PROV" | sed 1d | grep -c .) items"
 case "$(printf '%s' "$BASE_PROV" | head -1)" in
 	ok | noprov) ;;
@@ -963,6 +996,11 @@ if boot 2; then
 			if [ "${_pu:-0}" -ge 1 ] 2>/dev/null; then pass "boot 2 $_w: (12) a rasputin-store-provision: outcome=$_pw line this boot ($_pu)"
 			else fail "boot 2 $_w: (12) no rasputin-store-provision: outcome=$_pw line this boot (got '${_pu:-<nothing>}')"; fi
 			expect "boot 2 $_w: (12) no rasputin-store-provision: outcome=failed line this boot" 0 "$(kv prov_failed_lines "$_t")"
+			# #1189: the stored author refused this image's role on the
+			# first run, before the roll-forward.
+			if [ "$STALE_WANT" = yes ]; then
+				expect "boot 2 $_w: (12) exactly one applied or unchanged rasputin-store-provision: line with the stale reason this boot" 1 "$(kv prov_stale_lines "$_t")"
+			fi
 			# TC-1132-26: the roll-forward's record and state files.
 			if [ "$MIGRATE_WANT" = yes ]; then
 				_mw=finished
@@ -975,6 +1013,36 @@ if boot 2; then
 				expect "boot 2 $_w: (13) no migrate record: nothing to roll forward" absent "$(kv migrate_record_outcome "$_t")"
 			fi
 		}
+		# PROV_DELTA (THE BASE'S STORE STATE): does this image's
+		# provision.tsv hold an item, or a policy text, the base's, read in
+		# boot 1, did not.
+		IMAGE_PROV="$(prov_items)"
+		if [ "$(printf '%s' "$IMAGE_PROV" | head -1)" = ok ]; then
+			_pn="$(prov_new_items "$BASE_PROV" "$IMAGE_PROV")"
+			if [ -n "$_pn" ]; then PROV_DELTA=yes; else PROV_DELTA=no; fi
+			pass "boot 2: this image's provision.tsv read; items the base lacks: $(printf '%s' "${_pn:-none}" | tr '\t\n' ' |')"
+		else
+			PROV_DELTA=unknown
+			fail "boot 2: this image's provision.tsv or a policy it names could not be read over SSH (got '$(printf '%s' "${IMAGE_PROV:-<nothing>}" | head -1)')"
+		fi
+		# STALE_WANT (THE BASE'S STORE STATE, #1189): the base's store has
+		# data and an author whose text differs from this image's, and this
+		# image lists an app role the base's provision.tsv lacks. Read here,
+		# before the roll-forward's wait, which it decides.
+		STALE_WANT=no
+		if [ "$STORE_WANT:$BASE_AUTHOR" = present:author ]; then
+			IMAGE_AUTHOR_SUM="$(author_sum)"
+			_tab=$(printf '\t')
+			# prov_new_items drops its second list's first line, the "ok".
+			_pr="$(prov_new_items "$BASE_PROV" "$(echo ok; printf '%s\n' "$IMAGE_PROV" | grep "^role${_tab}rasputin-app-")")"
+			if [ "${#IMAGE_AUTHOR_SUM}" -ne 64 ]; then
+				STALE_WANT=unknown
+				fail "boot 2: this image's rasputin-author.hcl could not be read over SSH (got '${IMAGE_AUTHOR_SUM:-<nothing>}'), so whether the base's store refuses its roles is unknown"
+			elif [ "$IMAGE_AUTHOR_SUM" != "$BASE_AUTHOR_SUM" ] && [ -n "$_pr" ]; then
+				STALE_WANT=yes MIGRATE_WANT=yes
+			fi
+			[ "$STALE_WANT" = unknown ] || pass "boot 2: STALE_WANT=$STALE_WANT (author text $( [ "$IMAGE_AUTHOR_SUM" = "$BASE_AUTHOR_SUM" ] && echo equal || echo differs ), app roles the base lacks: $(printf '%s' "${_pr:-none}" | tr '\t\n' ' |'))"
+		fi
 		# The roll-forward's commit (TC-1132-26): the api writes it once every
 		# secret is back in the new store. A migrate record of restored, failed
 		# or superseded is the fact that it will not come, and ends the wait.
@@ -998,17 +1066,26 @@ if boot 2; then
 		while [ "$(guest_yes 'test -s /run/rasputin-store-provision/outcome && [ -z "$(systemctl show rasputin-store-provision.service -p Job --value)" ]')" != yes ] && [ "$_i" -lt "$STORE_TRIES" ]; do
 			_i=$((_i + 1)); sleep 2
 		done
-		# PROV_DELTA (THE BASE'S STORE STATE): does this image's
-		# provision.tsv hold an item, or a policy text, the base's, read in
-		# boot 1, did not.
-		IMAGE_PROV="$(prov_items)"
-		if [ "$(printf '%s' "$IMAGE_PROV" | head -1)" = ok ]; then
-			_pn="$(prov_new_items "$BASE_PROV" "$IMAGE_PROV")"
-			if [ -n "$_pn" ]; then PROV_DELTA=yes; else PROV_DELTA=no; fi
-			pass "boot 2: this image's provision.tsv read; items the base lacks: $(printf '%s' "${_pn:-none}" | tr '\t\n' ' |')"
-		else
-			PROV_DELTA=unknown
-			fail "boot 2: this image's provision.tsv or a policy it names could not be read over SSH (got '$(printf '%s' "${IMAGE_PROV:-<nothing>}" | head -1)')"
+		# The tune after a stale roll-forward (#1189, F-1189-21): this boot's
+		# first terminal tune event in the api's journal, polled with the
+		# hard try count, is the tune, logged after the roll-forward's
+		# commit. Read before (10) restarts the api.
+		if [ "$STALE_WANT" = yes ]; then
+			TUNE_EVENT="journalctl -b -u rasputin-api.service --no-pager -o cat | grep -n -o -E 'secretstore\.cert_alias_(tuned|tune_failed)' | head -n 1"
+			_i=0 _te=""
+			while [ "$_i" -lt "$STORE_TRIES" ]; do
+				_te="$(ssh_guest "$TUNE_EVENT" 2>/dev/null | tr -d '\r')"
+				[ -n "$_te" ] && break
+				_i=$((_i + 1)); sleep 2
+			done
+			_tc="$(ssh_guest "journalctl -b -u rasputin-api.service --no-pager -o cat | grep -n -F 'secretstore.migrate_committed' | head -n 1 | cut -d: -f1" 2>/dev/null | tr -d '\r')"
+			if [ -z "$_te" ]; then
+				fail "boot 2: in $((STORE_TRIES * 2))s the api logged no secretstore.cert_alias_tuned or secretstore.cert_alias_tune_failed after the stale roll-forward"
+			elif [ "${_te#*:}" = secretstore.cert_alias_tuned ] && [ -n "$_tc" ] && [ "$_tc" -lt "${_te%%:*}" ] 2>/dev/null; then
+				pass "boot 2: the first terminal tune event is secretstore.cert_alias_tuned (journal line ${_te%%:*}), after secretstore.migrate_committed (line $_tc)"
+			else
+				fail "boot 2: want the first terminal tune event to be secretstore.cert_alias_tuned after secretstore.migrate_committed, got '$_te' with the commit at line '${_tc:-<none>}'"
+			fi
 		fi
 		S1="$(store_checks)"
 		assert_store "first start" "$S1"

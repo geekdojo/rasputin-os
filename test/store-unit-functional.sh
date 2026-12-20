@@ -78,7 +78,15 @@
 #      two on its next start, and a leaf for that CN, standing in for the
 #      api, sets case_sensitive_alias on auth/cert through it while the api
 #      and the provisioner still log in (TC-1173-24); the previous-release
-#      store gets neither (TC-1173-25).
+#      store gets neither (TC-1173-25); a blocking start of the provisioner
+#      after a stop and a blocking restart of the store returns once that
+#      store run's provisioning has finished (geekdojo/geekdojo-brain#1189,
+#      TC-1189-36); and a store initialised from 2026.11.3's policy text,
+#      started again on the pinned tarball's, records author=present with the
+#      cert-tune role when the two author texts are equal and author=stale
+#      when they differ (TC-1189-34). The first boot and fresh stores record
+#      author=present, and TC-805-29's rel role is written with the literal
+#      CommonName rasputin-rel-* (TC-1189-17).
 #      The provisioner holds Requisite= and PartOf= on the store, never a
 #      requirement dependency, which cuts scenario 6's and scenario 8's crash
 #      loops short of StartLimitBurst under 258.7 (ledger F-805-17). The store
@@ -164,7 +172,11 @@
 #   * TC-1173-24's 2026.11.3 provision.tsv: the shipped one less the two
 #     rasputin-app-cert-tune items, and a leaf for CN rasputin-app-cert-tune
 #     standing in for the one the api mints; the inspector's policy also
-#     reads that one cert role (TC-1173-23);
+#     reads that one cert role (TC-1173-23), and TC-805-29's rasputin-rel-n1
+#     (TC-1189-17);
+#   * TC-1189-34's 2026.11.3 policy text, test/fixtures/openbao-policy-2026.11.3/
+#     (control-plane v2026.11.3's author, provisioner and app-key policies,
+#     byte for byte), put where package/rasputin-api puts the image's;
 #   * scenario 12's stub api ExecStart (a drop-in on the shipped
 #     rasputin-api.service), its stand-in rasputin-firstboot.service, the
 #     stores A and B and the staging laid out as the api's PrepareRestore lays
@@ -573,8 +585,10 @@ for case in "A no leaf:rm -f $V/tls/openbao-server/leaf.pem $V/tls/openbao-serve
 		check "TC-805-27 TC-1084-35 first boot, the shipped provision.tsv: the record says applied, with this run's run_id" \
 			"$(yes_if eval 'contains "outcome=applied" "$prec" && contains "run_id=$pid" "$prec" && [ ${#pid} = 32 ]')" "$prec"
 		pline=$(inside "cat /run/store-provision-console")
-		check "TC-805-27 TC-1084-35 TC-1173-23 first boot: a <6> rasputin-store-provision: outcome=applied changed=5 line (the app-key engine, policy and role, and the cert-tune policy and role)" \
+		check "TC-805-27 TC-1084-35 TC-1173-23 TC-1189-17 first boot: a <6> rasputin-store-provision: outcome=applied changed=5 line (the app-key engine, policy and role, and the cert-tune policy and role)" \
 			"$(yes_if contains '<6>rasputin-store-provision: outcome=applied changed=5 ' "$pline")" "$pline"
+		check "TC-1189-17 first boot: the record says author=present, so the pinned bao admits the pinned tarball's author text" \
+			"$(yes_if contains 'author=present' "$prec")" "$prec"
 		ready=$(show ActiveEnterTimestampMonotonic)
 		pstart=$(pshow InactiveExitTimestampMonotonic)
 		check "TC-805-27 first boot: the provisioner ran after the store's READY ($pstart >= $ready)" \
@@ -781,7 +795,7 @@ SHIPPED_EXEC=$(sed -n 's/^ExecStart=//p' "$UNIT")
 cat >"$SCRATCH/test-inspector.json" <<'JSON'
 {"initialize": [{"test-inspector": {"request": [
   {"policy-test-inspector": {"operation": "update", "path": "sys/policies/acl/test-inspector", "data": {"policy":
-    "path \"sys/policies/acl\" { capabilities = [\"list\"] }\npath \"sys/policies/acl/*\" { capabilities = [\"read\"] }\npath \"sys/mounts\" { capabilities = [\"read\"] }\npath \"auth/cert/certs\" { capabilities = [\"list\"] }\npath \"auth/cert/certs/rasputin-app-cert-tune\" { capabilities = [\"read\"] }\npath \"sys/audit\" { capabilities = [\"read\", \"sudo\"] }\npath \"auth/token/accessors\" { capabilities = [\"list\", \"sudo\"] }\npath \"auth/token/lookup-accessor\" { capabilities = [\"update\"] }\n"}}},
+    "path \"sys/policies/acl\" { capabilities = [\"list\"] }\npath \"sys/policies/acl/*\" { capabilities = [\"read\"] }\npath \"sys/mounts\" { capabilities = [\"read\"] }\npath \"auth/cert/certs\" { capabilities = [\"list\"] }\npath \"auth/cert/certs/rasputin-app-cert-tune\" { capabilities = [\"read\"] }\npath \"auth/cert/certs/rasputin-rel-n1\" { capabilities = [\"read\"] }\npath \"sys/audit\" { capabilities = [\"read\", \"sudo\"] }\npath \"auth/token/accessors\" { capabilities = [\"list\", \"sudo\"] }\npath \"auth/token/lookup-accessor\" { capabilities = [\"update\"] }\n"}}},
   {"role-test-inspector": {"operation": "update", "path": "auth/cert/certs/store-unit-test-inspector", "data": {
     "certificate": {"eval_type": "string", "eval_source": "file", "path": "/run/credentials/openbao.service/store-ca.pem"},
     "allowed_common_names": ["store-unit-test-inspector"], "token_policies": ["test-inspector"], "token_no_default_policy": true}}}
@@ -817,6 +831,7 @@ case "$1" in
 			printf 'policy-%s\t%s\n' "$p" "$(get "$U/sys/policies/acl/$p")"
 		done
 		printf 'role-rasputin-app-cert-tune\t%s\n' "$(get "$U/auth/cert/certs/rasputin-app-cert-tune")"
+		printf 'role-rasputin-rel-n1\t%s\n' "$(get "$U/auth/cert/certs/rasputin-rel-n1")"
 		for a in $(get "$U/auth/token/accessors?list=true" | sed 's/.*"keys":\[\([^]]*\)\].*/\1/; s/[",]/ /g'); do
 			printf 'token\t%s\n' "$(get -X POST --data "{\"accessor\":\"$a\"}" "$U/auth/token/lookup-accessor")"
 		done
@@ -1380,8 +1395,11 @@ r9=$(inside "sh /root/store-read.sh inspect")
 check "TC-805-29 the kv-v2 mount rasputin-rel-n1 exists" \
 	"$(yes_if [ "$(field mounts "$r9" | jq -c '.data["rasputin-rel-n1/"] | [.type, .options.version]')" = '["kv","2"]' ])" "$(field mounts "$r9" | jq -c '.data | keys' 2>&1)"
 check "TC-805-29 the role rasputin-rel-n1 exists" "$(yes_if eval 'field roles "$r9" | jq -e ".data.keys | index(\"rasputin-rel-n1\")" >/dev/null')" "$(field roles "$r9")"
+rn=$(field role-rasputin-rel-n1 "$r9" | jq -c '.data | {allowed_common_names, token_policies}' 2>&1)
+check "TC-805-29 TC-1189-17 the role was written with the literal CommonName rasputin-rel-* and binds only rasputin-bindable (got $rn)" \
+	"$(yes_if [ "$rn" = '{"allowed_common_names":["rasputin-rel-*"],"token_policies":["rasputin-bindable"]}' ])"
 lk=$(inside "sh /root/store-read.sh lookup rel rasputin-rel-n1")
-check "TC-805-29 the role's leaf logs in carrying exactly [rasputin-bindable] (got $lk)" "$(yes_if [ "$lk" = '["rasputin-bindable"]' ])"
+check "TC-805-29 TC-1189-17 the role's leaf logs in carrying exactly [rasputin-bindable] (got $lk)" "$(yes_if [ "$lk" = '["rasputin-bindable"]' ])"
 check "TC-805-29 zero tokens carry root after N+1" "$(yes_if contains 'root-tokens 0' "$(view "$r9")")"
 au=$(audit_after "$A0")
 for path in sys/mounts/rasputin-rel-n1 auth/cert/certs/rasputin-rel-n1; do
@@ -1585,6 +1603,29 @@ inside "systemctl start $PROV" >/dev/null 2>&1
 check "TC-805-41 systemctl start on the active (exited) unit starts no run: InvocationID and run_id unchanged" \
 	"$(yes_if eval '[ "$(pshow InvocationID)" = "$id41" ] && [ "$(pfield run_id "$(inside "cat $PRECORD")")" = "$id41" ]')"
 
+echo "  -- the blocking start joins this store run's provisioning (TC-1189-36)"
+# The api's roll-forward waits for the fresh store's provisioning with a
+# blocking `systemctl start rasputin-store-provision.service` after its own
+# blocking restart of the store (geekdojo/geekdojo-brain#1189). Shown here as
+# the api does it: a stop, a blocking restart, a blocking start, and the
+# facts read at that start's return in the same call. Any outcome will do.
+# shellcheck disable=SC2034 # read inside the eval strings below
+b36=$(inside "cat /proc/sys/kernel/random/boot_id")
+out=$(inside "before=\$(systemctl show $PROV -p InvocationID --value)
+systemctl stop openbao.service; systemctl restart openbao.service && systemctl start $PROV && echo started
+echo \"before=\$before\"
+echo \"job=\$(systemctl show $PROV -p Job --value)\"
+echo \"inv=\$(systemctl show $PROV -p InvocationID --value)\"
+cat $PRECORD")
+kv36() { printf '%s\n' "$out" | sed -n "s/^$1=//p" | head -1; }
+i36=$(kv36 inv)
+check "TC-1189-36 the blocking start returned, with no job left on the provisioner" \
+	"$(yes_if eval 'contains started "$out" && [ -z "$(kv36 job)" ]')" "$out"
+check "TC-1189-36 the provisioner's InvocationID at that return ($i36) is a new run, not the one before the stop ($(kv36 before))" \
+	"$(yes_if eval '[ "${#i36}" = 32 ] && [ "$i36" != "$(kv36 before)" ]')" "$out"
+check "TC-1189-36 the record is that run's: run_id $i36, this boot, with an outcome (got '$(kv36 outcome)')" \
+	"$(yes_if eval '[ "$(kv36 run_id)" = "$i36" ] && [ "$(kv36 boot_id)" = "$b36" ] && case "$(kv36 outcome)" in applied|unchanged|failed) true ;; *) false ;; esac')" "$out"
+
 echo "  -- the app-key engine, policy and role through the author (TC-1084-35)"
 # (a) A fresh store from this image's init.json and the shipped provision.tsv.
 inside "systemctl stop rasputin-api.service openbao.service; systemctl reset-failed openbao.service $PROV 2>/dev/null
@@ -1594,8 +1635,9 @@ api_restart
 pa=$(pshow InvocationID); prec=$(inside "cat $PRECORD"); pline=$(inside "cat /run/store-provision-console")
 check "TC-1084-35 fresh store, run one: the record is applied under this run's run_id ($pa)" \
 	"$(yes_if eval '[ "$(pfield outcome "$prec")" = applied ] && [ "$(pfield run_id "$prec")" = "$pa" ]')" "$prec"
-check "TC-1084-35 TC-1173-23 fresh store, run one: the <6> line says applied changed=5" \
+check "TC-1084-35 TC-1173-23 TC-1189-17 fresh store, run one: the <6> line says applied changed=5" \
 	"$(yes_if contains '<6>rasputin-store-provision: outcome=applied changed=5 ' "$pline")" "$pline"
+check "TC-1189-17 fresh store, run one: the record says author=present" "$(yes_if [ "$(pfield author "$prec")" = present ])" "$prec"
 r35=$(inside "sh /root/store-read.sh inspect"); v35=$(view "$r35")
 check "TC-1084-35 the store holds a transit mount rasputin-app-keys" \
 	"$(yes_if [ "$(field mounts "$r35" | jq -r '.data["rasputin-app-keys/"].type')" = transit ])" "$(field mounts "$r35" | jq -c '.data | keys' 2>&1)"
@@ -1681,6 +1723,72 @@ lk=$(inside "sh /root/store-read.sh loginpol api rasputin-api")
 check "TC-1173-24 after the tune, the api's leaf still logs in through rasputin-api (got $lk)" "$(yes_if [ "$lk" = '["rasputin-api"]' ])"
 lk=$(inside "sh /root/store-read.sh loginpol provisioner rasputin-provisioner")
 check "TC-1173-24 after the tune, the provisioner's leaf still logs in through rasputin-provisioner (got $lk)" "$(yes_if [ "$lk" = '["rasputin-provisioner"]' ])"
+
+echo "  -- 2026.11.3's policy text on this image's bao and provision.tsv, read by a fact (TC-1189-34)"
+# geekdojo/geekdojo-brain#1189. Run 1 initialises a store from 2026.11.3's
+# author, provisioner and app-key text (the fixture) and its provision.tsv
+# (TC-1173-24's derivation); run 2 starts it again on the pinned tarball's
+# text and this image's provision.tsv. Which reading run 2 must give is
+# decided by one fact, never a version: the fixture's author text against
+# the pinned tarball's, byte for byte. Equal (OpenBao 2.7.3 with api
+# 2026.12.0): the stored author admits the cert-tune role, applied with
+# author=present. Different (the typed text the 2.7.4 pin brings): the stored
+# author refuses its first missing role, applied with author=stale.
+FX="$ROOT/test/fixtures/openbao-policy-2026.11.3"
+T34=unread
+fx_ok=1
+for f in rasputin-author rasputin-provisioner rasputin-app-keys; do
+	{ [ -f "$FX/$f.hcl" ] && [ -r "$FX/$f.hcl" ] && [ -s "$FX/$f.hcl" ] && [ -r "$API_POLICY/$f.hcl" ] && [ -s "$API_POLICY/$f.hcl" ]; } || fx_ok=0
+	fs=$(openssl dgst -sha256 -r "$FX/$f.hcl" 2>/dev/null | cut -d' ' -f1)
+	{ [ -n "$fs" ] && grep -qF "$fs  $f.hcl" "$FX/PROVENANCE.md" 2>/dev/null; } || fx_ok=0
+done
+check "TC-1189-34 the fixture's three files are readable and each matches the sha256 its PROVENANCE.md names, and the tarball's three are readable" \
+	"$(yes_if [ "$fx_ok" = 1 ])" "$(ls -l "$FX" "$API_POLICY" 2>&1 | tr '\n' '|')"
+if [ "$fx_ok" = 1 ]; then
+	cmp -s "$FX/rasputin-author.hcl" "$API_POLICY/rasputin-author.hcl"
+	case $? in 0) T34=equal ;; 1) T34=differ ;; esac
+fi
+check "TC-1189-34 the fact that picks the reading was read: the fixture's author text and the tarball's are $T34" \
+	"$(yes_if eval '[ "$T34" = equal ] || [ "$T34" = differ ]')"
+if [ "$T34" = equal ] || [ "$T34" = differ ]; then
+	docker cp "$FX" "$CID:/root/openbao-policy-2026.11.3" >/dev/null || check "the 2026.11.3 policy fixture is copied into the container" 1
+	# Run 1: TEST HARNESS, the fixture where package/rasputin-api puts the
+	# image's policy files, and 2026.11.3's provision.tsv.
+	inside "systemctl stop rasputin-api.service openbao.service; systemctl reset-failed openbao.service $PROV 2>/dev/null
+rm -rf $V/openbao/* $V/openbao/.[!.]* $V/openbao-audit/* /run/rasputin-store-init /run/rasputin-store-provision /run/store-provision-console
+install -m 0644 /root/openbao-policy-2026.11.3/*.hcl /usr/share/rasputin/openbao-policy/
+install -m 0644 /root/provision-2026.11.3.tsv /etc/rasputin/openbao/provision.tsv" >/dev/null 2>&1
+	api_restart
+	prec=$(inside "cat $PRECORD")
+	check "TC-1189-34 run 1, the 2026.11.3 store's first start, records applied" "$(yes_if [ "$(pfield outcome "$prec")" = applied ])" "$prec"
+	v341=$(view "$(inside "sh /root/store-read.sh inspect")")
+	for f in rasputin-author rasputin-provisioner; do
+		want=$(openssl dgst -sha256 -r "$FX/$f.hcl" | cut -d' ' -f1)
+		check "TC-1189-34 run 1: the store's policy $f is the fixture's 2026.11.3 text" "$(yes_if contains "policy-$f $want" "$v341")" "$v341"
+	done
+	# Run 2: the tarball's files and this image's provision.tsv put back.
+	C34=$(cursor)
+	inside "install -m 0644 /root/openbao-policy/*.hcl /usr/share/rasputin/openbao-policy/
+install -m 0644 /overlay/etc/rasputin/openbao/provision.tsv /etc/rasputin/openbao/provision.tsv" >/dev/null 2>&1
+	api_restart
+	prec=$(inside "cat $PRECORD")
+	nf=$(pjournal_after "$C34" | grep -c 'rasputin-store-provision: outcome=failed' || true)
+	check "TC-1189-34 run 2: no rasputin-store-provision: outcome=failed line (got ${nf:-?})" "$(yes_if [ "${nf:-}" = 0 ])"
+	r342=$(inside "sh /root/store-read.sh inspect"); v342=$(view "$r342")
+	if [ "$T34" = equal ]; then
+		check "TC-1189-34 run 2, texts equal: applied with author=present" \
+			"$(yes_if eval '[ "$(pfield outcome "$prec")" = applied ] && [ "$(pfield author "$prec")" = present ]')" "$prec"
+		check "TC-1189-34 run 2, texts equal: the role rasputin-app-cert-tune exists" \
+			"$(yes_if eval 'field roles "$r342" | jq -e ".data.keys | index(\"rasputin-app-cert-tune\")" >/dev/null')" "$(field roles "$r342")"
+	else
+		check "TC-1189-34 run 2, texts differ: applied with author=stale and the stale reason" \
+			"$(yes_if eval '[ "$(pfield outcome "$prec")" = applied ] && [ "$(pfield author "$prec")" = stale ] && contains "author identity predates this release" "$(pfield reason "$prec")"')" "$prec"
+		want=$(openssl dgst -sha256 -r "$API_POLICY/rasputin-app-keys.hcl" | cut -d' ' -f1)
+		check "TC-1189-34 run 2, texts differ: the policy rasputin-app-keys reads the tarball's text" "$(yes_if contains "policy-rasputin-app-keys $want" "$v342")" "$v342"
+		check "TC-1189-34 run 2, texts differ: the policy rasputin-app-cert-tune exists, and no rasputin-app-cert-tune role does" \
+			"$(yes_if eval 'field policies "$r342" | jq -e ".data.keys | index(\"rasputin-app-cert-tune\")" >/dev/null && ! field roles "$r342" | jq -e ".data.keys | index(\"rasputin-app-cert-tune\")" >/dev/null')" "$(field roles "$r342") $(field policies "$r342")"
+	fi
+fi
 
 # (b) A store initialised from the previous release's init.json (TEST
 # HARNESS: the overlay's, with the author's two requests removed), then this

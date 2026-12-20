@@ -120,6 +120,10 @@ checks() {
 	echo "prov_unchanged_lines=$(printf '%s\n' "$_pj" | grep -c 'rasputin-store-provision: outcome=unchanged')"
 	echo "prov_applied_lines=$(printf '%s\n' "$_pj" | grep -c 'rasputin-store-provision: outcome=applied')"
 	echo "prov_failed_lines=$(printf '%s\n' "$_pj" | grep -c 'rasputin-store-provision: outcome=failed')"
+	# The stored author refused one of this image's roles
+	# (geekdojo/geekdojo-brain#1189): this boot's applied or unchanged lines
+	# carrying the stale reason.
+	echo "prov_stale_lines=$(printf '%s\n' "$_pj" | grep -c -E 'rasputin-store-provision: outcome=(applied|unchanged) .*author identity predates this release')"
 	# A store's roll-forward (geekdojo/geekdojo-brain#1132, TC-1132-26): the
 	# migrate step's record, whether it is this boot's, and the two state
 	# files that say a migration is in flight or done.
