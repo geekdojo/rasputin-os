@@ -3,5 +3,19 @@
     "ref": "headscale/headscale:0.28.0@sha256:51b1b9182bb6219e97374fa89af6b9320d6f87ecc739e328d5357ea4fa7a5ce3",
     "packages": "debian",
     "licence": "BSD-3-Clause"
+  },
+  {
+    "ref": "freeradius/freeradius-server:3.2.10-alpine@sha256:01b03eb6a699683727b0bd8ae34e6b9a7bf5a9716dccd4893535a678e27dfbe2",
+    "packages": "alpine",
+    "licence": "GPL-2.0 and LGPL-2.1 (FreeRADIUS, FR:COPYRIGHT:18-35); Alpine packages as each records in L:",
+    "built": [
+      {
+        "name": "freeradius-server",
+        "git": "https://github.com/FreeRADIUS/freeradius-server.git",
+        "commit": "9071ea041b9172e52eabbba91619afaf3a238795",
+        "paths": ["opt/", "docker-entrypoint.sh"],
+        "evidence": {"path": "opt/sbin/radiusd", "text": "FreeRADIUS Version 3.2.10 (git #9071ea041)"}
+      }
+    ]
   }
 ]
