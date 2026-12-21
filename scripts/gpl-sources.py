@@ -593,12 +593,15 @@ def read_sums(text, where):
 
 
 def read_aports_archive(path, repo, origin):
-    """{relative path: bytes} of the regular files under <top>/<repo>/<origin>/
-    in GitLab's archive at path; Refusal for any other member but the
-    directories above it."""
+    """({relative path: bytes} of the regular files, {name: target} of the
+    symlinks) under <top>/<repo>/<origin>/ in GitLab's archive at path.
+    A symlink is accepted only directly in that directory and only to a plain
+    name of a regular file there (aports links sibling install scripts, as
+    alpine-baselayout.post-upgrade -> alpine-baselayout.post-install).
+    Refusal for any other member but the directories above it."""
     name = os.path.basename(path)
     want = [repo, origin]
-    files, top = {}, None
+    files, links, top = {}, {}, None
     try:
         with tarfile.open(path, "r:*") as t:
             for m in t.getmembers():
@@ -610,6 +613,11 @@ def read_aports_archive(path, repo, origin):
                 rest = parts[1:]
                 if parts[0] != top:
                     raise Refusal(f"The aports archive {name} has the member {m.name} outside its top directory {top}; refusing it")
+                if m.issym() and rest[:2] == want and len(rest) == 3:
+                    if m.linkname in ("", ".", "..") or "/" in m.linkname:
+                        raise Refusal(f"The aports archive {name} has the symlink {m.name} to {m.linkname}, which is not a plain name in its own directory; refusing it")
+                    links[rest[2]] = m.linkname
+                    continue
                 if not (m.isdir() or m.isfile()):
                     raise Refusal(f"The aports archive {name} has the member {m.name}, which is not a regular file or directory; refusing it")
                 if m.isdir() and rest == want[: len(rest)]:
@@ -623,9 +631,12 @@ def read_aports_archive(path, repo, origin):
         raise
     except (OSError, tarfile.TarError, EOFError) as e:
         raise Refusal(f"The aports archive {name} is not a readable tar archive ({type(e).__name__}: {e})") from e
+    for link, target in links.items():
+        if link in files or target not in files:
+            raise Refusal(f"The aports archive {name} has the symlink {repo}/{origin}/{link} to {target}, which is not a regular file beside it; refusing it")
     if "APKBUILD" not in files:
         raise Refusal(f"The aports archive {name} has no {repo}/{origin}/APKBUILD, so the source of the Alpine origin {origin} is not in it")
-    return files
+    return files, links
 
 
 def run_aports_unpack(archive, repo, origin, dest):
@@ -635,13 +646,18 @@ def run_aports_unpack(archive, repo, origin, dest):
             raise Refusal(f"The aports {what} '{value}' is not a plain name")
     if not os.path.isfile(archive):
         raise Refusal(f"The aports archive {archive} is missing")
-    files = read_aports_archive(archive, repo, origin)
+    files, links = read_aports_archive(archive, repo, origin)
     sums = read_sums(files["APKBUILD"].decode("utf-8", "replace"), f"The APKBUILD of {repo}/{origin}")
+    for _, n in sums:
+        if n in links:
+            raise Refusal(f"The APKBUILD of {repo}/{origin} sums {n}, which its aports archive holds as a symlink; refusing it")
     for rel, data in files.items():
         p = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "wb") as f:
             f.write(data)
+    for link, target in links.items():
+        os.symlink(target, os.path.join(dest, link))
     return [(sha, n) for sha, n in sums if n not in files]
 
 
@@ -658,6 +674,9 @@ def run_aports_verify(dest):
     defects = []
     for want, n in sums:
         p = os.path.join(dest, n)
+        if os.path.islink(p):
+            defects.append(f"The file {n} in {dest} is a symlink, but its APKBUILD sums it; refusing it")
+            continue
         if not os.path.isfile(p):
             defects.append(f"The aports directory {dest} has no {n}, which its APKBUILD sums")
             continue

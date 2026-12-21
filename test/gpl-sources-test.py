@@ -724,9 +724,19 @@ class Aports(Fixture):
         # TC-1042-32 (F-1042-04 b): each refused, nothing in DEST.
         base = good_members()
         not_regular = "which is not a regular file or directory"
+        not_plain = "which is not a plain name in its own directory"
+        not_beside = "which is not a regular file beside it"
+        evil = f"{TOP}/main/musl/evil"
         cases = {
-            "symlink": (base + [(f"{TOP}/main/musl/evil", "sym", "/etc/passwd")], not_regular),
-            "hardlink": (base + [(f"{TOP}/main/musl/evil", "link", f"{TOP}/main/musl/APKBUILD")], not_regular),
+            "absolute symlink": (base + [(evil, "sym", "/etc/passwd")], not_plain),
+            "../ symlink": (base + [(evil, "sym", "../x")], not_plain),
+            "sub/ symlink": (base + [(evil, "sym", "sub/x")], not_plain),
+            "dangling symlink": (base + [(evil, "sym", "missing")], not_beside),
+            "symlink to a symlink": (base + [(f"{TOP}/main/musl/a", "sym", "ldconfig"), (evil, "sym", "a")], not_beside),
+            "symlink below the directory": (base + [(f"{TOP}/main/musl/sub/", "dir", None), (f"{TOP}/main/musl/sub/evil", "sym", "x")], not_regular),
+            "summed symlink": (base + [(f"{TOP}/main/musl/musl-1.2.6.tar.gz", "sym", "ldconfig")], "which its aports archive holds as a symlink"),
+            "hardlink": (base + [(evil, "link", f"{TOP}/main/musl/APKBUILD")], not_regular),
+            "hardlink to a sibling name": (base + [(evil, "link", "ldconfig")], not_regular),
             "dot-dot": (base + [(f"{TOP}/main/musl/../../../evil", "file", b"x")], "an absolute or '..' path"),
             "absolute": (base + [("/tmp/evil", "file", b"x")], "an absolute or '..' path"),
             "outside the prefix": (base + [(f"{TOP}/main/busybox/APKBUILD", "file", b"x")], "outside main/musl/"),
@@ -754,6 +764,33 @@ class Aports(Fixture):
         with open(os.path.join(dest, "ldconfig"), "rb") as f:
             self.assertEqual(f.read(), SUMMED["ldconfig"])
         self.assertEqual(out, f"{sha512(SUMMED['musl-1.2.6.tar.gz'])}\tmusl-1.2.6.tar.gz\n")
+
+    def test_tc_1042_32_unpack_sibling_symlink(self):
+        # TC-1042-32 (F-1042-29): a symlink directly in <repo>/<origin>/ to a
+        # plain name of a regular file beside it, in the real
+        # alpine-baselayout shape, is extracted as that same relative link,
+        # and the directory still verifies against its sums.
+        d = f"{TOP}/main/alpine-baselayout"
+        script = b"#!/bin/sh\nexit 0\n"
+        build = apkbuild(sums={"alpine-baselayout.post-install": script})
+        members = [
+            (f"{TOP}/", "dir", None),
+            (f"{TOP}/main/", "dir", None),
+            (f"{d}/", "dir", None),
+            # The link comes before its target, as the order is GitLab's.
+            (f"{d}/alpine-baselayout.post-upgrade", "sym", "alpine-baselayout.post-install"),
+            (f"{d}/APKBUILD", "file", build),
+            (f"{d}/alpine-baselayout.post-install", "file", script),
+        ]
+        (status, out, err), dest = self.unpack(members, origin="alpine-baselayout")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "")
+        self.assertEqual(self.listing(dest), ["APKBUILD", "alpine-baselayout.post-install", "alpine-baselayout.post-upgrade"])
+        link = os.path.join(dest, "alpine-baselayout.post-upgrade")
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(os.readlink(link), "alpine-baselayout.post-install")
+        self.assertFalse(os.path.islink(os.path.join(dest, "alpine-baselayout.post-install")))
+        self.assertEqual(run("aports-verify", dest)[0], 0)
 
     def test_tc_1042_33_literal_sums(self):
         # TC-1042-33
@@ -810,6 +847,16 @@ class Aports(Fixture):
         status, _, err = run("aports-verify", dest)
         self.assertEqual(status, 1, err)
         self.assertIn("has no musl-1.2.6.tar.gz", err)
+        # A summed file is never a symlink, even to a file with its bytes.
+        real = os.path.join(self.tmp, "real-distfile")
+        with open(real, "wb") as f:
+            f.write(SUMMED["musl-1.2.6.tar.gz"])
+        os.symlink(real, dist)
+        status, _, err = run("aports-verify", dest)
+        self.assertEqual(status, 1, err)
+        self.assertIn("musl-1.2.6.tar.gz in", err)
+        self.assertIn("is a symlink", err)
+        os.remove(dist)
         os.remove(os.path.join(dest, "APKBUILD"))
         status, _, err = run("aports-verify", dest)
         self.assertEqual(status, 2, err)
