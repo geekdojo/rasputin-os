@@ -171,6 +171,10 @@ fetch_alpine() {
 		rm -rf -- "$dir"
 		fail "The aports directory of $what does not match its APKBUILD's sha512sums; refusing it."
 	}
+	if [ -e "$dir/APORTS_COMMIT" ] || [ -L "$dir/APORTS_COMMIT" ]; then
+		rm -rf -- "$dir"
+		fail "The aports directory of $what already holds APORTS_COMMIT, the name the bundle reserves for the aports commit; refusing it."
+	fi
 	printf '%s\n' "$commit" >"$dir/APORTS_COMMIT"
 	n_alpine=$((n_alpine + 1))
 }

@@ -726,6 +726,7 @@ class Aports(Fixture):
         not_regular = "which is not a regular file or directory"
         not_plain = "which is not a plain name in its own directory"
         not_beside = "which is not a regular file beside it"
+        reserved = "a name the source bundle reserves for the aports commit"
         evil = f"{TOP}/main/musl/evil"
         cases = {
             "absolute symlink": (base + [(evil, "sym", "/etc/passwd")], not_plain),
@@ -742,6 +743,14 @@ class Aports(Fixture):
             "outside the prefix": (base + [(f"{TOP}/main/busybox/APKBUILD", "file", b"x")], "outside main/musl/"),
             "no APKBUILD": ([m for m in base if not m[0].endswith("/APKBUILD")], "has no main/musl/APKBUILD"),
             "another repo's directory": (base + [(f"{TOP}/community/", "dir", None)], "outside main/musl/"),
+            # F-1042-33: the link-name collision and the targets that are no name.
+            "symlink named like a regular file": (base + [(f"{TOP}/main/musl/ldconfig", "sym", "APKBUILD")], not_beside),
+            "symlink to ''": (base + [(evil, "sym", "")], not_plain),
+            "symlink to '.'": (base + [(evil, "sym", ".")], not_plain),
+            "symlink to '..'": (base + [(evil, "sym", "..")], not_plain),
+            # F-1042-32: APORTS_COMMIT is the bundle's name for the commit.
+            "APORTS_COMMIT symlink": (base + [(f"{TOP}/main/musl/APORTS_COMMIT", "sym", "APKBUILD")], reserved),
+            "APORTS_COMMIT file": (base + [(f"{TOP}/main/musl/APORTS_COMMIT", "file", b"x")], reserved),
         }
         for what, (members, text) in cases.items():
             with self.subTest(what):

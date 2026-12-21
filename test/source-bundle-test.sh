@@ -221,9 +221,12 @@ aports_url="https://gitlab.alpinelinux.org/api/v4/projects/alpine%2Faports/repos
 # The version has the shape of ncurses's real one in the pinned image.
 printf 'alpine\tfoo\t6.6_p20260516-r0\t%s\tv3.24\n' "$aports_commit" >"$tmp/alpine-plan.tsv"
 
-# alpine_snap REPO [no-apkbuild] — a fake snapshot whose aports holds
-# REPO/foo at $aports_commit (APKBUILD, a local patch summed with the distfile
-# foo-1.0.tar.gz), and whose distfiles mirror holds foo-1.0.tar.gz on v3.24.
+# alpine_snap REPO [no-apkbuild|commit-link|commit-distfile] — a fake
+# snapshot whose aports holds REPO/foo at $aports_commit (APKBUILD, a local
+# patch summed with the distfile foo-1.0.tar.gz), and whose distfiles mirror
+# holds foo-1.0.tar.gz on v3.24. commit-link adds the archive member
+# APORTS_COMMIT -> APKBUILD; commit-distfile sums a distfile named
+# APORTS_COMMIT, which the mirror holds.
 alpine_snap() {
 	snap
 	local tree="$FAKE_SNAP/tree" top="aports-$aports_commit-$1-foo"
@@ -234,8 +237,15 @@ alpine_snap() {
 		{
 			printf 'pkgname=foo\npkgver=1.0\nsource="https://example.invalid/foo-$pkgver.tar.gz\n\tlocal.patch\n\t"\nsha512sums="\n'
 			printf '%s  foo-1.0.tar.gz\n' "$(sha512sum <"$FAKE_SNAP/distfiles/v3.24/foo-1.0.tar.gz" | awk '{print $1}')"
+			if [ "${2:-}" = commit-distfile ]; then
+				printf 'not a commit\n' >"$FAKE_SNAP/distfiles/v3.24/APORTS_COMMIT"
+				printf '%s  APORTS_COMMIT\n' "$(sha512sum <"$FAKE_SNAP/distfiles/v3.24/APORTS_COMMIT" | awk '{print $1}')"
+			fi
 			printf '%s  local.patch\n"\n' "$(sha512sum <"$tree/$top/$1/foo/local.patch" | awk '{print $1}')"
 		} >"$tree/$top/$1/foo/APKBUILD"
+	fi
+	if [ "${2:-}" = commit-link ]; then
+		ln -s APKBUILD "$tree/$top/$1/foo/APORTS_COMMIT"
 	fi
 	tar -C "$tree" -czf "$FAKE_SNAP/aports/$aports_commit/$1/foo.tar.gz" "$top"
 }
@@ -310,6 +320,26 @@ has "TC-1042-35 the mismatch names the file" "$err" "The file foo-1.0.tar.gz in"
 has "TC-1042-35 the mismatch is refused" "$err" "does not match its APKBUILD's sha512sums"
 if [ -n "$(find "$o" -type f)" ]; then flunk "TC-1042-35 a file was left after a mismatch" "$(find "$o" -type f)"; else pass "TC-1042-35 no file left after a mismatch"; fi
 lacks "TC-1042-35 no count line after a mismatch" "$out" "fetched"
+
+# TC-1042-35 (F-1042-32): an archive member named APORTS_COMMIT, here a
+# symlink to APKBUILD that the commit write would go through, is refused.
+alpine_snap main commit-link
+o="$tmp/alpine-commit-link"
+fetch_alpine "$o"
+want_status "TC-1042-35 an APORTS_COMMIT member" 1
+has "TC-1042-35 the APORTS_COMMIT member is named" "$err" "a name the source bundle reserves for the aports commit"
+has "TC-1042-35 the APORTS_COMMIT archive is refused" "$err" "The aports archive of main/foo for the Alpine package foo"
+if [ -e "$o/alpine/foo_6.6_p20260516-r0" ] || [ -L "$o/alpine/foo_6.6_p20260516-r0" ]; then flunk "TC-1042-35 a directory was left for an APORTS_COMMIT member" "$(ls -lR "$o")"; else pass "TC-1042-35 nothing left for an APORTS_COMMIT member"; fi
+lacks "TC-1042-35 no count line after an APORTS_COMMIT member" "$out" "fetched"
+
+# TC-1042-35 (F-1042-32): a summed distfile named APORTS_COMMIT gets past
+# unpack and verify; fetch refuses to write the commit over it.
+alpine_snap main commit-distfile
+o="$tmp/alpine-commit-distfile"
+fetch_alpine "$o"
+want_status "TC-1042-35 an APORTS_COMMIT distfile" 1
+has "TC-1042-35 the APORTS_COMMIT distfile is named" "$err" "already holds APORTS_COMMIT"
+if [ -e "$o/alpine/foo_6.6_p20260516-r0" ]; then flunk "TC-1042-35 a directory was left for an APORTS_COMMIT distfile" "$(ls -lR "$o")"; else pass "TC-1042-35 nothing left for an APORTS_COMMIT distfile"; fi
 
 # --- fetch for git lines (TC-1042-36) --------------------------------------
 

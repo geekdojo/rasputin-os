@@ -101,6 +101,10 @@ NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*")
 URL_RE = re.compile(r"https://\S+")
 # One line of an APKBUILD's sha512sums block, read literally.
 SUM_RE = re.compile(r"([0-9a-f]{128})  ([^/\s]+)")
+# The file source-bundle.sh writes into each aports directory to record the
+# commit. An archive member of that name would be overwritten or written
+# through, so aports-unpack refuses it.
+APORTS_COMMIT = "APORTS_COMMIT"
 ALPINE_RELEASE_RE = re.compile(r"(\d+)\.(\d+)\.")
 # apk's own state: written by apk (the apk-tools origin, whose source the plan
 # fetches like any other) and owned by no package.
@@ -598,7 +602,8 @@ def read_aports_archive(path, repo, origin):
     A symlink is accepted only directly in that directory and only to a plain
     name of a regular file there (aports links sibling install scripts, as
     alpine-baselayout.post-upgrade -> alpine-baselayout.post-install).
-    Refusal for any other member but the directories above it."""
+    Refusal for any other member but the directories above it, and for a
+    member named APORTS_COMMIT in that directory."""
     name = os.path.basename(path)
     want = [repo, origin]
     files, links, top = {}, {}, None
@@ -631,6 +636,8 @@ def read_aports_archive(path, repo, origin):
         raise
     except (OSError, tarfile.TarError, EOFError) as e:
         raise Refusal(f"The aports archive {name} is not a readable tar archive ({type(e).__name__}: {e})") from e
+    if APORTS_COMMIT in files or APORTS_COMMIT in links:
+        raise Refusal(f"The aports archive {name} has the member {repo}/{origin}/{APORTS_COMMIT}, a name the source bundle reserves for the aports commit; refusing it")
     for link, target in links.items():
         if link in files or target not in files:
             raise Refusal(f"The aports archive {name} has the symlink {repo}/{origin}/{link} to {target}, which is not a regular file beside it; refusing it")
