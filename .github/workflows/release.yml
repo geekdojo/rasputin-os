@@ -681,9 +681,11 @@ jobs:
   #     (scripts/gpl-sources.py legal-info);
   #   - every baked container image has a reviewed entry in
   #     scripts/baked-image-sources.json that agrees with its package database,
-  #     and each Debian source package in it is fetched from
-  #     snapshot.debian.org with its sha1 checked (gpl-sources.py baked-images,
-  #     scripts/source-bundle.sh fetch);
+  #     and its sources are fetched and checked: each Debian source package
+  #     from snapshot.debian.org by sha1; each Alpine package's aports
+  #     directory at the commit it records, with its distfiles by sha512; and
+  #     software an image builds from git, at its recorded commit
+  #     (gpl-sources.py baked-images, scripts/source-bundle.sh fetch);
   #   - the staged legal-info verifies against its own legal-info.sha256, and
   #     the bundle is under GitHub's 2 GiB per-asset limit
   #     (source-bundle.sh pack).

@@ -4,7 +4,11 @@
 # release (geekdojo/geekdojo-brain#970):
 #
 #   scripts/source-bundle.sh fetch   TC-970-13, against a fake curl first on
-#                                    PATH that plays snapshot.debian.org
+#                                    PATH that plays snapshot.debian.org;
+#                                    TC-1042-35 and TC-1042-36, where it also
+#                                    plays GitLab's aports archive and Alpine's
+#                                    distfiles mirror, and a fake git plays
+#                                    the FreeRADIUS repository
 #   scripts/source-bundle.sh pack    TC-970-14 and TC-970-15, against fixture
 #                                    legal-info, baked-sources, Buildroot and
 #                                    repository trees
@@ -16,7 +20,8 @@
 #
 # Run:  bash test/source-bundle-test.sh
 #
-# Real git, tar, jq, sha1sum and sha256sum; no network, no GitHub.
+# Real git, tar, jq, python3, sha1sum, sha256sum and sha512sum; no network,
+# no GitHub.
 
 set -euo pipefail
 
@@ -66,32 +71,54 @@ size_of() { wc -c <"$1" | tr -d ' '; }
 
 # --- fetch (TC-970-13) -----------------------------------------------------
 
-# The fake curl: answers the srcfiles query from $FAKE_SNAP/srcfiles.json and
-# /file/<sha1> from $FAKE_SNAP/by-sha/<sha1>, logs every URL, and fails like
-# curl -f (status 22) on anything it has no answer for, or with $FAKE_CURL_EXIT.
+# The fake curl: answers the srcfiles query from $FAKE_SNAP/srcfiles.json,
+# /file/<sha1> from $FAKE_SNAP/by-sha/<sha1>, the aports archive
+# ?sha=<c>&path=<repo>/<origin> from $FAKE_SNAP/aports/<c>/<repo>/<origin>.tar.gz
+# (or the HTTP status in <origin>.code) and /distfiles/<branch>/<name> from
+# $FAKE_SNAP/distfiles/<branch>/<name>; logs every URL. Without an answer it
+# is a 404: curl -f's status 22, or the status printed for -w. With
+# $FAKE_CURL_EXIT it fails as curl does with no HTTP answer.
 fakebin="$tmp/fakebin"
 mkdir -p "$fakebin"
 cat >"$fakebin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -eu
-o="" url=""
+o="" url="" w="" f=""
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 	-o) o="$2"; shift 2 ;;
+	-w) w="$2"; shift 2 ;;
 	--retry | --max-time) shift 2 ;;
+	--*) shift ;;
+	-*f*) f=1; shift ;;
 	-*) shift ;;
 	*) url="$1"; shift ;;
 	esac
 done
 printf '%s\n' "$url" >>"$FAKE_SNAP/log"
 [ -z "${FAKE_CURL_EXIT:-}" ] || exit "$FAKE_CURL_EXIT"
+code=""
 case "$url" in
 */srcfiles\?fileinfo=1) src="$FAKE_SNAP/srcfiles.json" ;;
 */file/*) src="$FAKE_SNAP/by-sha/${url##*/}" ;;
-*) exit 22 ;;
+*/archive.tar.gz\?sha=*)
+	c="${url#*\?sha=}"
+	src="$FAKE_SNAP/aports/${c%%&*}/${url##*&path=}.tar.gz"
+	[ ! -f "${src%.tar.gz}.code" ] || code="$(cat "${src%.tar.gz}.code")"
+	;;
+*/distfiles/*) src="$FAKE_SNAP/distfiles/${url#*/distfiles/}" ;;
+*) src="" ;;
 esac
-[ -f "$src" ] || exit 22
-cp "$src" "$o"
+if [ -z "$code" ]; then
+	if [ -n "$src" ] && [ -f "$src" ]; then code=200; else code=404; fi
+fi
+if [ "$code" != 200 ]; then
+	[ -z "$f" ] || exit 22
+	printf 'error %s\n' "$code" >"$o"
+else
+	cp "$src" "$o"
+fi
+[ -z "$w" ] || printf '%s' "$code"
 EOF
 chmod +x "$fakebin/curl"
 
@@ -186,6 +213,176 @@ want_status "TC-970-13 wrong argument count" 2
 run bash "$BUNDLE" frobnicate
 want_status "an unknown subcommand" 2
 
+# --- fetch for alpine lines (TC-1042-35) -----------------------------------
+
+export COPYFILE_DISABLE=1 # no AppleDouble members from a macOS bsdtar
+aports_commit=8f79d39391b46d6dbf1800fb68b8212a21d5ee2e
+aports_url="https://gitlab.alpinelinux.org/api/v4/projects/alpine%2Faports/repository/archive.tar.gz?sha=$aports_commit"
+# The version has the shape of ncurses's real one in the pinned image.
+printf 'alpine\tfoo\t6.6_p20260516-r0\t%s\tv3.24\n' "$aports_commit" >"$tmp/alpine-plan.tsv"
+
+# alpine_snap REPO [no-apkbuild] — a fake snapshot whose aports holds
+# REPO/foo at $aports_commit (APKBUILD, a local patch summed with the distfile
+# foo-1.0.tar.gz), and whose distfiles mirror holds foo-1.0.tar.gz on v3.24.
+alpine_snap() {
+	snap
+	local tree="$FAKE_SNAP/tree" top="aports-$aports_commit-$1-foo"
+	mkdir -p "$tree/$top/$1/foo" "$FAKE_SNAP/aports/$aports_commit/$1" "$FAKE_SNAP/distfiles/v3.24"
+	printf 'foo distfile\n' >"$FAKE_SNAP/distfiles/v3.24/foo-1.0.tar.gz"
+	printf 'a patch\n' >"$tree/$top/$1/foo/local.patch"
+	if [ "${2:-}" != no-apkbuild ]; then
+		{
+			printf 'pkgname=foo\npkgver=1.0\nsource="https://example.invalid/foo-$pkgver.tar.gz\n\tlocal.patch\n\t"\nsha512sums="\n'
+			printf '%s  foo-1.0.tar.gz\n' "$(sha512sum <"$FAKE_SNAP/distfiles/v3.24/foo-1.0.tar.gz" | awk '{print $1}')"
+			printf '%s  local.patch\n"\n' "$(sha512sum <"$tree/$top/$1/foo/local.patch" | awk '{print $1}')"
+		} >"$tree/$top/$1/foo/APKBUILD"
+	fi
+	tar -C "$tree" -czf "$FAKE_SNAP/aports/$aports_commit/$1/foo.tar.gz" "$top"
+}
+fetch_alpine() { # OUT
+	run env PATH="$fakebin:$PATH" bash "$BUNDLE" fetch "$tmp/alpine-plan.tsv" "$1"
+}
+
+# TC-1042-35: main/ answers; the success layout.
+alpine_snap main
+o="$tmp/alpine-good"
+fetch_alpine "$o"
+want_status "TC-1042-35 main/ 200" 0
+d="$o/alpine/foo_6.6_p20260516-r0"
+same "TC-1042-35 the origin directory holds the aports files, the distfile and APORTS_COMMIT" \
+	"$(cd "$d" && ls | LC_ALL=C sort | tr '\n' ' ')" "APKBUILD APORTS_COMMIT foo-1.0.tar.gz local.patch "
+same "TC-1042-35 APORTS_COMMIT holds the commit" "$(cat "$d/APORTS_COMMIT")" "$aports_commit"
+if cmp -s "$d/foo-1.0.tar.gz" "$FAKE_SNAP/distfiles/v3.24/foo-1.0.tar.gz"; then pass "TC-1042-35 the distfile is fetched intact"; else flunk "TC-1042-35 the distfile is not intact"; fi
+log="$(cat "$FAKE_SNAP/log")"
+has "TC-1042-35 the archive is GitLab's, at the commit, for main/foo" "$log" "$aports_url&path=main/foo"
+has "TC-1042-35 the distfile comes from the branch's distfiles" "$log" "https://distfiles.alpinelinux.org/distfiles/v3.24/foo-1.0.tar.gz"
+lacks "TC-1042-35 community/ is not asked once main/ answers" "$log" "path=community/foo"
+lacks "TC-1042-35 the local patch is not downloaded" "$log" "local.patch"
+has "TC-1042-35 the count line" "$out" "fetched 1 Alpine aports directories"
+
+# TC-1042-35: main/ 404, community/ 200.
+alpine_snap community
+o="$tmp/alpine-community"
+fetch_alpine "$o"
+want_status "TC-1042-35 main/ 404 then community/ 200" 0
+same "TC-1042-35 asked main/ then community/" "$(grep -o 'path=[a-z]*/foo' "$FAKE_SNAP/log" | tr '\n' ' ')" "path=main/foo path=community/foo "
+same "TC-1042-35 fetched from community/" "$(cat "$o/alpine/foo_6.6_p20260516-r0/APORTS_COMMIT")" "$aports_commit"
+
+# TC-1042-35: both 404.
+snap
+fetch_alpine "$tmp/alpine-none"
+want_status "TC-1042-35 main/ and community/ both 404" 1
+has "TC-1042-35 both 404 is named" "$err" "aports has neither main/foo nor community/foo at $aports_commit"
+
+# TC-1042-35: main/ 500 fails, and community/ is never asked.
+alpine_snap community
+mkdir -p "$FAKE_SNAP/aports/$aports_commit/main"
+printf '500' >"$FAKE_SNAP/aports/$aports_commit/main/foo.code"
+fetch_alpine "$tmp/alpine-500"
+want_status "TC-1042-35 main/ 500" 1
+has "TC-1042-35 the 500 is named" "$err" "answered HTTP 500 for main/foo"
+lacks "TC-1042-35 community/ is never asked after a 500" "$(cat "$FAKE_SNAP/log")" "path=community/foo"
+
+# TC-1042-35: an archive without APKBUILD.
+alpine_snap main no-apkbuild
+o="$tmp/alpine-noapkbuild"
+fetch_alpine "$o"
+want_status "TC-1042-35 an archive without APKBUILD" 1
+has "TC-1042-35 the missing APKBUILD is named" "$err" "has no main/foo/APKBUILD"
+if [ -e "$o/alpine/foo_6.6_p20260516-r0" ]; then flunk "TC-1042-35 a directory was left for an archive without APKBUILD"; else pass "TC-1042-35 nothing left for an archive without APKBUILD"; fi
+
+# TC-1042-35: a distfile 404.
+alpine_snap main
+rm "$FAKE_SNAP/distfiles/v3.24/foo-1.0.tar.gz"
+o="$tmp/alpine-dist404"
+fetch_alpine "$o"
+want_status "TC-1042-35 a distfile 404" 1
+has "TC-1042-35 the distfile 404 is named" "$err" "Downloading the distfile foo-1.0.tar.gz"
+if [ -e "$o/alpine/foo_6.6_p20260516-r0" ]; then flunk "TC-1042-35 a directory was left after a distfile 404"; else pass "TC-1042-35 nothing left after a distfile 404"; fi
+
+# TC-1042-35: a distfile whose sha512 is not its sum.
+alpine_snap main
+printf 'tampered\n' >"$FAKE_SNAP/distfiles/v3.24/foo-1.0.tar.gz"
+o="$tmp/alpine-badsum"
+fetch_alpine "$o"
+want_status "TC-1042-35 a sha512 mismatch" 1
+has "TC-1042-35 the mismatch names the file" "$err" "The file foo-1.0.tar.gz in"
+has "TC-1042-35 the mismatch is refused" "$err" "does not match its APKBUILD's sha512sums"
+if [ -n "$(find "$o" -type f)" ]; then flunk "TC-1042-35 a file was left after a mismatch" "$(find "$o" -type f)"; else pass "TC-1042-35 no file left after a mismatch"; fi
+lacks "TC-1042-35 no count line after a mismatch" "$out" "fetched"
+
+# --- fetch for git lines (TC-1042-36) --------------------------------------
+
+# The fake git: an https URL argument becomes file://$FAKE_GIT_REPO (logged),
+# and `rev-parse` answers $FAKE_FETCH_HEAD when it is set; everything else is
+# the real git.
+REAL_GIT="$(command -v git)"
+export REAL_GIT
+cat >"$fakebin/git" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+args=()
+sub=""
+for a in "$@"; do
+	case "$a" in
+	https://*)
+		printf 'git fetch %s\n' "$a" >>"$FAKE_SNAP/log"
+		a="file://$FAKE_GIT_REPO"
+		;;
+	fetch | rev-parse | archive | init) [ -n "$sub" ] || sub="$a" ;;
+	esac
+	args+=("$a")
+done
+if [ "$sub" = rev-parse ] && [ -n "${FAKE_FETCH_HEAD:-}" ]; then
+	printf '%s\n' "$FAKE_FETCH_HEAD"
+	exit 0
+fi
+exec "$REAL_GIT" "${args[@]}"
+EOF
+chmod +x "$fakebin/git"
+
+export FAKE_GIT_REPO="$tmp/freeradius-repo"
+mkdir -p "$FAKE_GIT_REPO/src"
+printf 'int main(void) { return 0; }\n' >"$FAKE_GIT_REPO/src/radiusd.c"
+git -C "$FAKE_GIT_REPO" init -q
+git -C "$FAKE_GIT_REPO" -c user.name=t -c user.email=t@t add -A
+git -C "$FAKE_GIT_REPO" -c user.name=t -c user.email=t@t commit -qm fixture
+fr_commit="$(git -C "$FAKE_GIT_REPO" rev-parse HEAD)"
+fr_url=https://github.com/FreeRADIUS/freeradius-server.git
+printf 'git\tfreeradius-server\t%s\t%s\n' "$fr_url" "$fr_commit" >"$tmp/git-plan.tsv"
+
+# TC-1042-36: success writes the archive at the commit with its prefix.
+snap
+o="$tmp/git-good"
+run env PATH="$fakebin:$PATH" bash "$BUNDLE" fetch "$tmp/git-plan.tsv" "$o"
+want_status "TC-1042-36 git fetch" 0
+gt="$o/git/freeradius-server-$fr_commit.tar.gz"
+if [ -f "$gt" ]; then pass "TC-1042-36 wrote git/freeradius-server-<commit>.tar.gz"; else flunk "TC-1042-36 no git archive" "$(find "$o")"; fi
+same "TC-1042-36 the archive's prefix is <name>-<commit>/" "$(tar -tzf "$gt" | LC_ALL=C sort | tr '\n' ' ')" \
+	"freeradius-server-$fr_commit/ freeradius-server-$fr_commit/src/ freeradius-server-$fr_commit/src/radiusd.c "
+has "TC-1042-36 the fetch was from the recorded URL" "$(cat "$FAKE_SNAP/log")" "git fetch $fr_url"
+has "TC-1042-36 the count line" "$out" "and 1 git sources into $o/git"
+
+# TC-1042-36: a FETCH_HEAD that is not the commit fails.
+snap
+o="$tmp/git-badhead"
+run env PATH="$fakebin:$PATH" FAKE_FETCH_HEAD=0123456789abcdef0123456789abcdef01234567 bash "$BUNDLE" fetch "$tmp/git-plan.tsv" "$o"
+want_status "TC-1042-36 FETCH_HEAD differs from the commit" 1
+has "TC-1042-36 the mismatch is named" "$err" "gave 0123456789abcdef0123456789abcdef01234567; refusing it"
+if [ -e "$o/git" ]; then flunk "TC-1042-36 something was written for a wrong FETCH_HEAD" "$(find "$o/git")"; else pass "TC-1042-36 nothing written for a wrong FETCH_HEAD"; fi
+
+# TC-1042-36: a git line whose URL is not https is refused before any fetch.
+snap
+printf 'git\tfreeradius-server\thttp://example.invalid/x.git\t%s\n' "$fr_commit" >"$tmp/git-http.tsv"
+run env PATH="$fakebin:$PATH" bash "$BUNDLE" fetch "$tmp/git-http.tsv" "$tmp/git-http"
+want_status "TC-1042-36 an http git URL" 1
+same "TC-1042-36 nothing fetched for an http URL" "$(cat "$FAKE_SNAP/log")" ""
+
+# TC-1042-36: an unknown plan kind still fails, naming the kinds it knows.
+run env PATH="$fakebin:$PATH" bash "$BUNDLE" fetch "$tmp/badplan" "$tmp/fetch-badplan2"
+want_status "TC-1042-36 an unknown plan kind" 1
+has "TC-1042-36 an unknown plan kind is named" "$err" "The fetch plan line 'url https://x v' is not a debian, alpine or git line."
+
 # --- pack (TC-970-14, TC-970-15) -------------------------------------------
 
 br_tag=2026.08.1
@@ -261,6 +458,10 @@ has "TC-970-14 README names the commit" "$readme" "rasputin-os commit $commit"
 has "TC-970-14 README says why host sources are omitted" "$readme" "Host tools (host-sources/ in Buildroot's output) are omitted."
 has "TC-970-14 README links the api source at its pin" "$readme" "rasputin-api    https://github.com/geekdojo/rasputin-control-plane/tree/v$api_ver"
 has "TC-970-14 README links the agent source at its pin" "$readme" "rasputin-agent  https://github.com/geekdojo/rasputin-control-plane/tree/v$agent_ver"
+has "TC-1042-36 README lists the Debian sources" "$readme" "debian/<source>_<version>/   the Debian source packages"
+has "TC-1042-36 README lists the Alpine sources" "$readme" "alpine/<origin>_<version>/   the Alpine packages: each origin's aports"
+has "TC-1042-36 README names APORTS_COMMIT" "$readme" "APORTS_COMMIT"
+has "TC-1042-36 README lists the git sources" "$readme" "git/<name>-<commit>.tar.gz   software an image builds from source"
 lacks "TC-970-14 the shipped checksum list has no host-sources line" "$(cat "$u/legal-info/legal-info.sha256")" "host-sources/"
 if check="$(cd "$u/legal-info" && sha256sum -c legal-info.sha256 2>&1)"; then
 	pass "TC-970-14 sha256sum -c legal-info.sha256 passes in the unpacked bundle"

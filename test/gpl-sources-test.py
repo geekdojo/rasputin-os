@@ -12,8 +12,12 @@
 # and `docker save` tarballs in the layout bake-mesh-images.sh produces. The
 # Headscale dpkg entries under test/fixtures/headscale-0.28.0-dpkg/ are copied
 # verbatim from headscale/headscale:0.28.0@sha256:51b1b918... (linux/amd64),
-# the image the control-plane pin at v2026.11.2-dev.220 bakes. Nothing here
-# touches the network.
+# the image the control-plane pin at v2026.11.2-dev.220 bakes. The Alpine
+# package databases under test/fixtures/freeradius-3.2.10-apk/ are
+# lib/apk/db/installed copied verbatim from the top layer that writes it in
+# freeradius/freeradius-server:3.2.10-alpine@sha256:01b03eb6... (linux/amd64
+# and linux/arm64), the image the control-plane RADIUS pin bakes
+# (geekdojo/geekdojo-brain#1042). Nothing here touches the network.
 
 import contextlib
 import csv
@@ -38,6 +42,13 @@ sys.dont_write_bytecode = True
 _spec = importlib.util.spec_from_file_location("gpl_sources", SCRIPT)
 gs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gs)
+
+FREERADIUS_APK = os.path.join(HERE, "fixtures", "freeradius-3.2.10-apk")
+# A valid apk database at its smallest: one package and alpine-release.
+MINIMAL_APK = (
+    b"P:musl\nV:1.2.6-r0\no:musl\nc:8f79d39391b46d6dbf1800fb68b8212a21d5ee2e\n\n"
+    b"P:alpine-release\nV:3.24.3-r0\no:alpine-base\nc:ee92350c8a4509152dc91c693814215a884c07c3\n"
+)
 
 HEADER = ["PACKAGE", "VERSION", "LICENSE", "LICENSE FILES", "SOURCE ARCHIVE", "SOURCE SITE", "DEPENDENCIES WITH LICENSES"]
 
@@ -371,7 +382,7 @@ class BakedImages(Fixture):
         # in the entries file, a malformed loaded-ids row, no images dir.
         d = self.image([headscale_files()])
         self.ids([(HEADSCALE_REF, HEADSCALE_ID)])
-        for raw in ('{"ref": "x"}', '[{"ref": "x", "packages": "alpine", "licence": "MIT"}]', '[{"ref": "", "packages": "debian", "licence": "MIT"}]'):
+        for raw in ('{"ref": "x"}', '[{"ref": "x", "packages": "rpm", "licence": "MIT"}]', '[{"ref": "", "packages": "debian", "licence": "MIT"}]'):
             with self.subTest(raw):
                 status, out, err = run("baked-images", "--images", d, "--entries", self.entries(None, raw=raw))
                 self.assertEqual(status, 2, err)
@@ -430,7 +441,7 @@ class BakedImages(Fixture):
         self.assertNotIn("tzdata", out)
         self.assertEqual(len(out.splitlines()), 7)
 
-        has_dpkg, _, src = gs.read_dpkg([list(files.items()), [("var/lib/dpkg/status.d/.wh..wh..opq", b"")]])
+        has_dpkg, _, src = gs.read_db([list(files.items()), [("var/lib/dpkg/status.d/.wh..wh..opq", b"")]], "img.tar")
         self.assertFalse(has_dpkg)
         self.assertEqual(src, set())
 
@@ -439,7 +450,9 @@ class BakedImages(Fixture):
         self.ids([(HEADSCALE_REF, HEADSCALE_ID)])
         cases = [
             ("(a) debian entry, no dpkg database", [{"bin/headscale": b"\x7fELF"}], "debian", False, 1, "has no dpkg database"),
-            ("(b) Alpine database", [{"lib/apk/db/installed": b"P:musl\nV:1.2\n"}], "none", False, 2, "Alpine"),
+            # TC-1042-37: a valid minimal apk database under "none" is a
+            # defect (exit 1) naming Alpine, no longer a refusal.
+            ("(b) Alpine database", [{"lib/apk/db/installed": MINIMAL_APK}], "none", False, 1, "Alpine"),
             ("(c) corrupt layer", [headscale_files()], "debian", True, 2, "not a readable docker save tarball"),
             ("(d) dpkg database, entry not debian", [headscale_files()], "none", False, 1, "carries a dpkg database"),
         ]
@@ -473,6 +486,334 @@ class BakedImages(Fixture):
         status, _, err = run("baked-images", "--images", d, "--entries", self.entries(self.headscale_entry()))
         self.assertEqual(status, 2, err)
         self.assertIn("holds 2 images", err)
+
+
+# --- Alpine images (geekdojo/geekdojo-brain#1042) --------------------------
+
+FR_REF = "freeradius/freeradius-server:3.2.10-alpine@sha256:01b03eb6a699683727b0bd8ae34e6b9a7bf5a9716dccd4893535a678e27dfbe2"
+FR_ID = "072e8c9c632689c09be5831d92deda1101b89a7e109bb82ba52600b4864edab8"
+FR_COMMIT = "9071ea041b9172e52eabbba91619afaf3a238795"
+FR_BANNER = b"FreeRADIUS Version 3.2.10 (git #9071ea041), for host x86_64-pc-linux-musl"
+ARCHES = ("amd64", "arm64")
+LOADER = {"amd64": "lib/ld-musl-x86_64.so.1", "arm64": "lib/ld-musl-aarch64.so.1"}
+
+
+def apk_db(arch):
+    with open(os.path.join(FREERADIUS_APK, f"installed-{arch}"), "rb") as f:
+        return f.read()
+
+
+def fr_built(**over):
+    b = {
+        "name": "freeradius-server",
+        "git": "https://github.com/FreeRADIUS/freeradius-server.git",
+        "commit": FR_COMMIT,
+        "paths": ["opt/", "docker-entrypoint.sh"],
+        "evidence": {"path": "opt/sbin/radiusd", "text": "FreeRADIUS Version 3.2.10 (git #9071ea041)"},
+    }
+    b.update(over)
+    return b
+
+
+def fr_entry(packages="alpine", built=None):
+    e = {"ref": FR_REF, "packages": packages, "licence": "GPL-2.0 and LGPL-2.1"}
+    if packages == "alpine":
+        e["built"] = [built or fr_built()]
+    return [e]
+
+
+def fr_files(arch, db=None):
+    """The image as the check sees it: its database, apk's own state, a file a
+    package owns, and FreeRADIUS's unowned build under opt/."""
+    return {
+        "lib/apk/db/installed": apk_db(arch) if db is None else db,
+        "etc/apk/world": b"bash\n",
+        "var/cache/apk/APKINDEX.630cb808.tar.gz": b"x",
+        "var/log/apk.log": b"x",
+        LOADER[arch]: b"\x7fELF",
+        "opt/sbin/radiusd": b"\x7fELF" + FR_BANNER,
+        "opt/etc/raddb/radiusd.conf": b"#",
+        "docker-entrypoint.sh": b"#!/bin/sh\n",
+    }
+
+
+class AlpineImages(BakedImages):
+    def baked(self, entries, layers):
+        self.ids([(FR_REF, FR_ID)])
+        d = self.image(layers, config_id=FR_ID)
+        return run("baked-images", "--images", d, "--entries", self.entries(entries))
+
+    def test_tc_1042_28_real_databases_and_plan(self):
+        # TC-1042-28: the real databases: 41 stanzas from 32 origins, the
+        # owned set from F:/R:, and a plan of 32 alpine lines on v3.24 and one
+        # git line, the same after dedupe on both architectures.
+        plans = {}
+        for arch in ARCHES:
+            with self.subTest(arch):
+                packages, branch, owned = gs.read_apk(apk_db(arch).decode(), "img.tar")
+                self.assertEqual(len(packages), 41)
+                self.assertEqual(len({o for _, o, _, _ in packages}), 32)
+                self.assertEqual(branch, "v3.24")
+                for path in ("etc/motd", "etc/crontabs/root", "dev/pts", "bin/busybox", LOADER[arch]):
+                    self.assertIn(path, owned)
+                for path in ("opt/sbin/radiusd", "docker-entrypoint.sh", "etc/apk/world"):
+                    self.assertNotIn(path, owned)
+                status, out, err = self.baked(fr_entry(), [fr_files(arch)])
+                self.assertEqual(status, 0, err)
+                self.assertEqual(errors(err), [])
+                lines = out.splitlines()
+                alpine = [l.split("\t") for l in lines if l.startswith("alpine\t")]
+                self.assertEqual(len(alpine), 32)
+                self.assertEqual(len({a[1] for a in alpine}), 32)
+                self.assertTrue(all(len(a) == 5 and a[4] == "v3.24" and len(a[3]) == 40 for a in alpine), alpine)
+                self.assertIn(["alpine", "musl", "1.2.6-r3", "8f79d39391b46d6dbf1800fb68b8212a21d5ee2e", "v3.24"], alpine)
+                self.assertIn(["alpine", "libressl", "4.3.1-r0"], [a[:3] for a in alpine])
+                self.assertEqual([l for l in lines if not l.startswith("alpine\t")],
+                                 [f"git\tfreeradius-server\thttps://github.com/FreeRADIUS/freeradius-server.git\t{FR_COMMIT}"])
+                self.assertEqual(lines, sorted(lines))
+                self.assertIn("0 Debian source packages, 32 Alpine origins and 1 git sources to fetch.", err)
+                plans[arch] = out
+        self.assertEqual(plans["amd64"], plans["arm64"])
+
+    def test_tc_1042_29_database_refusals(self):
+        # TC-1042-29: exit 2 with one ::error:: sentence.
+        db = apk_db("amd64").decode()
+        first = db.split("\n\n", 1)[0]
+        cases = {
+            "no o:": db.replace("\no:alpine-baselayout\n", "\n", 1),
+            "no V:": db.replace("\nV:3.7.2-r1\n", "\n", 1),
+            "c: not 40 hex": db.replace("\nc:60a7585bbab2fa0f762504eb617dbca90216e31f\n", "\nc:60a7585bbab2fa0f762504eb617dbca90216e31\n", 1),
+            "c: -dirty": db.replace("\nc:60a7585bbab2fa0f762504eb617dbca90216e31f\n", "\nc:60a7585bbab2fa0f762504eb617dbca90216e31f-dirty\n", 1),
+            "no alpine-release": "\n\n".join(st for st in db.split("\n\n") if "\nP:alpine-release\n" not in "\n" + st),
+        }
+        self.assertIn("\nP:alpine-baselayout\n", "\n" + first)
+        for what, text in cases.items():
+            with self.subTest(what):
+                self.assertNotEqual(text, db)
+                status, out, err = self.baked(fr_entry(), [fr_files("amd64", text.encode())])
+                self.assertEqual(status, 2, err)
+                self.assertEqual(len(errors(err)), 1, err)
+                self.assertIn("The Alpine package database in img.tar", err)
+                self.assertTrue(errors(err)[0].endswith("."), err)
+                self.assertEqual(out, "")
+
+    def test_tc_1042_30_defects(self):
+        # TC-1042-30 (F-1042-04 a): exit 1, no plan, the ref named.
+        extra = {f"usr/local/bin/tool{i:02d}": b"x" for i in range(12)}
+        cases = [
+            ("both databases", fr_entry(), [{**fr_files("amd64"), **headscale_files()}], "both a dpkg and an Alpine package database"),
+            ("none on Alpine", fr_entry("none"), [fr_files("amd64")], "carries an Alpine package database but scripts/baked-image-sources.json says packages 'none'"),
+            ("debian on Alpine", fr_entry("debian"), [fr_files("amd64")], "carries an Alpine package database but scripts/baked-image-sources.json says packages 'debian'"),
+            ("alpine, no apk database", fr_entry(), [{"opt/sbin/radiusd": FR_BANNER}], "has no Alpine package database"),
+            ("unowned outside paths", fr_entry(), [{**fr_files("amd64"), **extra}], "has 12 files that no Alpine package owns"),
+            ("evidence path missing", fr_entry(built=fr_built(evidence={"path": "opt/sbin/radiusd-x", "text": "FreeRADIUS"})), [fr_files("amd64")], "has no file opt/sbin/radiusd-x"),
+            ("evidence text absent", fr_entry(built=fr_built(evidence={"path": "opt/sbin/radiusd", "text": "FreeRADIUS Version 3.2.11"})), [fr_files("amd64")], "does not hold 'FreeRADIUS Version 3.2.11'"),
+            ("paths not covering opt/", fr_entry(built=fr_built(paths=["docker-entrypoint.sh"])), [fr_files("amd64")], "has 2 files that no Alpine package owns"),
+        ]
+        for what, entries, layers, text in cases:
+            with self.subTest(what):
+                status, out, err = self.baked(entries, layers)
+                self.assertEqual(status, 1, err)
+                self.assertEqual(len(errors(err)), 1, err)
+                self.assertIn(FR_REF, errors(err)[0])
+                self.assertIn(text, errors(err)[0])
+                self.assertEqual(out, "")
+        # The unowned sentence names the first ten, sorted, and no more.
+        _, _, err = self.baked(fr_entry(), [{**fr_files("amd64"), **extra}])
+        for i in range(10):
+            self.assertIn(f"usr/local/bin/tool{i:02d}", err)
+        self.assertNotIn("usr/local/bin/tool10", err)
+        self.assertIn("...", err)
+        # A fully covered image passes.
+        status, _, err = self.baked(fr_entry(), [fr_files("amd64")])
+        self.assertEqual(status, 0, err)
+
+    def test_tc_1042_30_whiteout_removes_unowned(self):
+        # TC-1042-30: a file a later layer deletes is not in the image.
+        status, _, err = self.baked(fr_entry(), [{**fr_files("amd64"), "usr/local/bin/x": b"x"}, {"usr/local/bin/.wh.x": None}])
+        self.assertEqual(status, 0, err)
+
+    def test_tc_1042_31_entries_file(self):
+        # TC-1042-31: built only on Alpine, https git, 40-hex commit,
+        # non-empty paths, a known packages kind.
+        def debian_with_built():
+            e = fr_entry("debian")
+            e[0]["built"] = [fr_built()]
+            return e
+        refused = {
+            "built on debian": debian_with_built(),
+            "http git": fr_entry(built=fr_built(git="http://github.com/FreeRADIUS/freeradius-server.git")),
+            "39-hex commit": fr_entry(built=fr_built(commit=FR_COMMIT[:39])),
+            "empty paths": fr_entry(built=fr_built(paths=[])),
+            "no evidence": fr_entry(built={k: v for k, v in fr_built().items() if k != "evidence"}),
+            "packages rpm": [{"ref": FR_REF, "packages": "rpm", "licence": "GPL-2.0"}],
+        }
+        for what, data in refused.items():
+            with self.subTest(what):
+                with self.assertRaises(gs.Refusal):
+                    gs.read_entries(self.entries(data))
+                status, out, err = self.baked(data, [fr_files("amd64")])
+                self.assertEqual(status, 2, err)
+                self.assertEqual(len(errors(err)), 1, err)
+                self.assertEqual(out, "")
+        self.assertEqual(gs.read_entries(self.entries(fr_entry())), fr_entry())
+        # The committed record is accepted, with its FreeRADIUS entry.
+        committed = gs.read_entries(os.path.join(HERE, "..", "scripts", "baked-image-sources.json"))
+        self.assertEqual([e for e in committed if e["ref"] == FR_REF][0]["built"], [fr_built()])
+
+
+# --- aports-unpack and aports-verify ---------------------------------------
+
+SUMMED = {"musl-1.2.6.tar.gz": b"distfile bytes", "ldconfig": b"#!/bin/sh\n"}
+
+
+def sha512(data):
+    import hashlib
+    return hashlib.sha512(data).hexdigest()
+
+
+def apkbuild(sums=SUMMED, source=True, extra=""):
+    text = "pkgname=musl\npkgver=1.2.6\n" + extra
+    if source:
+        text += 'source="https://musl.libc.org/releases/musl-$pkgver.tar.gz\n\tldconfig\n\t"\n'
+    if sums is not None:
+        text += 'sha512sums="\n' + "".join(f"{sha512(d)}  {n}\n" for n, d in sums.items()) + '"\n'
+    return text.encode()
+
+
+TOP = "aports-8f79d39391b46d6dbf1800fb68b8212a21d5ee2e-main-musl"
+
+
+def aports_archive(path, members):
+    """members: [(name, type, data or linkname)], type one of file, dir,
+    sym, link. Written gzipped as GitLab serves it."""
+    with tarfile.open(path, "w:gz") as t:
+        for name, kind, data in members:
+            info = tarfile.TarInfo(name)
+            if kind == "file":
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+                continue
+            info.type = {"dir": tarfile.DIRTYPE, "sym": tarfile.SYMTYPE, "link": tarfile.LNKTYPE}[kind]
+            if kind in ("sym", "link"):
+                info.linkname = data
+            t.addfile(info)
+
+
+def good_members(build=None):
+    return [
+        (f"{TOP}/", "dir", None),
+        (f"{TOP}/main/", "dir", None),
+        (f"{TOP}/main/musl/", "dir", None),
+        (f"{TOP}/main/musl/APKBUILD", "file", build if build is not None else apkbuild()),
+        (f"{TOP}/main/musl/ldconfig", "file", SUMMED["ldconfig"]),
+    ]
+
+
+class Aports(Fixture):
+    def unpack(self, members, repo="main", origin="musl"):
+        archive = os.path.join(self.tmp, "aports.tar.gz")
+        aports_archive(archive, members)
+        dest = os.path.join(self.tmp, "dest")
+        return run("aports-unpack", archive, repo, origin, dest), dest
+
+    def listing(self, dest):
+        return sorted(os.listdir(dest)) if os.path.isdir(dest) else []
+
+    def test_tc_1042_32_unpack_refusals(self):
+        # TC-1042-32 (F-1042-04 b): each refused, nothing in DEST.
+        base = good_members()
+        not_regular = "which is not a regular file or directory"
+        cases = {
+            "symlink": (base + [(f"{TOP}/main/musl/evil", "sym", "/etc/passwd")], not_regular),
+            "hardlink": (base + [(f"{TOP}/main/musl/evil", "link", f"{TOP}/main/musl/APKBUILD")], not_regular),
+            "dot-dot": (base + [(f"{TOP}/main/musl/../../../evil", "file", b"x")], "an absolute or '..' path"),
+            "absolute": (base + [("/tmp/evil", "file", b"x")], "an absolute or '..' path"),
+            "outside the prefix": (base + [(f"{TOP}/main/busybox/APKBUILD", "file", b"x")], "outside main/musl/"),
+            "no APKBUILD": ([m for m in base if not m[0].endswith("/APKBUILD")], "has no main/musl/APKBUILD"),
+            "another repo's directory": (base + [(f"{TOP}/community/", "dir", None)], "outside main/musl/"),
+        }
+        for what, (members, text) in cases.items():
+            with self.subTest(what):
+                (status, out, err), dest = self.unpack(members)
+                self.assertEqual(status, 2, err)
+                self.assertEqual(len(errors(err)), 1, err)
+                self.assertIn(text, err)
+                self.assertEqual(self.listing(dest), [])
+                self.assertEqual(out, "")
+        (status, _, err), dest = self.unpack(base, repo="community")
+        self.assertEqual(status, 2, err)
+        self.assertIn("outside community/musl/", err)
+
+    def test_tc_1042_32_unpack_valid(self):
+        # TC-1042-32: regular files land in DEST; only the sums whose files
+        # are not local are printed.
+        (status, out, err), dest = self.unpack(good_members())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.listing(dest), ["APKBUILD", "ldconfig"])
+        with open(os.path.join(dest, "ldconfig"), "rb") as f:
+            self.assertEqual(f.read(), SUMMED["ldconfig"])
+        self.assertEqual(out, f"{sha512(SUMMED['musl-1.2.6.tar.gz'])}\tmusl-1.2.6.tar.gz\n")
+
+    def test_tc_1042_33_literal_sums(self):
+        # TC-1042-33
+        h = sha512(b"x")
+        bad = {
+            "127 hex": f'sha512sums="\n{h[:127]}  ldconfig\n"\n',
+            "one space": f'sha512sums="\n{h} ldconfig\n"\n',
+            "slash in name": f'sha512sums="\n{h}  ../ldconfig\n"\n',
+            "unclosed": f'sha512sums="\n{h}  ldconfig\n',
+            "not a block": f'sha512sums="{h}  ldconfig"\n',
+        }
+        for what, sums in bad.items():
+            with self.subTest(what):
+                build = apkbuild(sums=None) + sums.encode()
+                (status, _, err), dest = self.unpack(good_members(build))
+                self.assertEqual(status, 2, err)
+                self.assertEqual(self.listing(dest), [])
+        (status, _, err), dest = self.unpack(good_members(apkbuild(sums=None)))
+        self.assertEqual(status, 2, err)
+        self.assertIn("has source= but no sha512sums", err)
+        # alpine-base: neither source= nor sums; its directory alone.
+        (status, out, err), dest = self.unpack(good_members(apkbuild(sums=None, source=False)))
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "")
+        self.assertEqual(run("aports-verify", dest)[0], 0)
+        # The APKBUILD is read, never run.
+        marker = os.path.join(self.tmp, "marker")
+        shutil.rmtree(dest)
+        (status, _, err), dest = self.unpack(good_members(apkbuild(extra=f"$(touch {marker})\n`touch {marker}`\n")))
+        self.assertEqual(status, 0, err)
+        with open(os.path.join(dest, "musl-1.2.6.tar.gz"), "wb") as f:
+            f.write(SUMMED["musl-1.2.6.tar.gz"])
+        self.assertEqual(run("aports-verify", dest)[0], 0)
+        self.assertFalse(os.path.exists(marker))
+
+    def test_tc_1042_34_verify(self):
+        # TC-1042-34
+        (status, _, err), dest = self.unpack(good_members())
+        self.assertEqual(status, 0, err)
+        dist = os.path.join(dest, "musl-1.2.6.tar.gz")
+        with open(dist, "wb") as f:
+            f.write(SUMMED["musl-1.2.6.tar.gz"])
+        status, out, err = run("aports-verify", dest)
+        self.assertEqual(status, 0, err)
+        self.assertIn("2 files", out)
+        with open(dist, "wb") as f:
+            f.write(SUMMED["musl-1.2.6.tar.gz"][:-1] + b"X")
+        status, out, err = run("aports-verify", dest)
+        self.assertEqual(status, 1, err)
+        self.assertEqual(len(errors(err)), 1, err)
+        self.assertIn("The file musl-1.2.6.tar.gz in", err)
+        self.assertEqual(out, "")
+        os.remove(dist)
+        status, _, err = run("aports-verify", dest)
+        self.assertEqual(status, 1, err)
+        self.assertIn("has no musl-1.2.6.tar.gz", err)
+        os.remove(os.path.join(dest, "APKBUILD"))
+        status, _, err = run("aports-verify", dest)
+        self.assertEqual(status, 2, err)
+        self.assertIn("has no APKBUILD", err)
 
 
 class Cli(unittest.TestCase):
