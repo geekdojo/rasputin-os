@@ -229,6 +229,11 @@
 # beside the data directories and not in them.
 0600  optional  /var/lib/rasputin/identity-preupdate.tar
 0600  optional  /var/lib/rasputin/identity-rolled-back.tar
+# The same two copies of the private network coordinator's data, root's
+# (geekdojo/geekdojo-brain#1037): they hold its noise and DERP keys, and sit
+# beside mesh/headscale, outside the backed-up tree.
+0600  optional  /var/lib/rasputin/headscale-preupdate.tar
+0600  optional  /var/lib/rasputin/headscale-rolled-back.tar
 # The six identity leaf directories are root's, written by the api. As for the
 # store's leaves, leaf.pem (and identity-ca.pem in trust/) is NOT declared: the
 # api writes a certificate at 0644, public by construction, and every entry
