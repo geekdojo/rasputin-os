@@ -10,6 +10,7 @@
     signin.py reset-password passkey|recovery-code
     signin.py reset-password administrator --target T   (same options)
     signin.py set-password --new-password-file F [--then-sign-in]   (same options)
+    signin.py device-join-leg --register-url URL   (same options)
     signin.py negative bad-origin|bad-rpid|no-up|no-uv|bad-signature|bad-challenge|
                        replay|admin-password-alone|no-app-access|
                        pkce-wrong-verifier|pkce-absent
@@ -44,6 +45,15 @@ door-page makes one visit to the console's account creation and passes only
 on the door's Rasputin-themed registration form (login-register). Every other
 answer is Inconclusive (exit 2): the boot smoke polls it until the realm's
 console client and registration are converged.
+
+device-join-leg (geekdojo/geekdojo-brain#1035) is a person's device joining
+the private network by signing in at the home door: --register-url is the
+https:// registration URL the device printed. The coordinator sends the
+browser to the door, the label's account signs in with its password, the
+door returns to the coordinator's callback and the coordinator's
+confirmation form is posted. It passes only on the coordinator's
+registered page; any door page instead, the apps' no-access page among them,
+fails as fact=sign-in admitted, naming what the page says.
 
 The PASS line carries roles=<the account's console roles> after a console
 sign-in and rp_id=<the page's RP ID> after a passkey's enrolment or sign-in.
@@ -172,6 +182,8 @@ def build_parser():
     setpw = verbs.add_parser("set-password", parents=[keycloak])
     setpw.add_argument("--new-password-file", required=True, help="a 0600 file holding the new password")
     setpw.add_argument("--then-sign-in", action="store_true", help="sign in with the new password after")
+    verbs.add_parser("device-join-leg", parents=[keycloak]).add_argument(
+        "--register-url", required=True, help="the https:// registration URL the device printed")
     verbs.add_parser("negative", parents=[keycloak]).add_argument("what", choices=sorted(flows.NEGATIVES))
     for verb in ("legacy-register", "legacy-sign-in"):
         verbs.add_parser(verb, parents=[old]).add_argument("--jar", help=JAR_HELP)
@@ -309,8 +321,14 @@ def run_verb(args, clock, rng, passkeys, opener_factory, state, log, trace, held
         new_password = read_password_file(args.new_password_file)
         held_secrets.add(new_password)
     check_jar_absent(args.jar)
+    extra_hosts = set()
+    if args.verb == "device-join-leg":
+        split = urllib.parse.urlsplit(args.register_url)
+        if split.scheme != "https" or not split.hostname:
+            raise Inconclusive("Bad arguments: --register-url is not an https:// URL.")
+        extra_hosts.add(split.hostname)
     doors, transport = load_doors(args.doors, lambda hosts, stops: Transport(
-        opener_factory(args), hosts, jar, state, log, stops), state, rng)
+        opener_factory(args), set(hosts) | extra_hosts, jar, state, log, stops), state, rng)
     verbs = flows.Flows(transport, doors, state, soft, passkeys, clock, rng, log)
     detail = ""
     if args.verb == "door-page":
@@ -331,6 +349,8 @@ def run_verb(args, clock, rng, passkeys, opener_factory, state, log, trace, held
         verbs.reset_password_passkey(trace, args.label, args.door)
     elif args.verb == "set-password":
         detail = f"{verbs.set_password(trace, args.label, args.door, new_password, args.then_sign_in)}; "
+    elif args.verb == "device-join-leg":
+        detail = f"{verbs.device_join_leg(trace, args.label, args.register_url)}; "
     else:
         detail = f"refused: {verbs.negative(trace, args.what, args.label, args.door)}; "
     if args.jar:

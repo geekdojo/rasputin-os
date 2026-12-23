@@ -72,6 +72,17 @@ NEGATIVES = {
 }
 
 
+# A device joining the private network by signing in
+# (geekdojo/geekdojo-brain#1035): the coordinator's confirmation page path,
+# and the titles of its answer once the device is registered (Headscale
+# 0.29.7 hscontrol/oidc.go renderRegistrationSuccessTemplate). The trace
+# names the coordinator's two pages, which carry no data-page-id.
+JOIN_CONFIRM_PATH = "/register/confirm/"
+JOIN_REGISTERED = ("Headscale - Node Registered", "Headscale - Node Reauthenticated")
+JOIN_CONFIRM_PAGE = "headscale-register-confirm"
+JOIN_DONE_PAGE = "headscale-registered"
+
+
 # The api door's answer to a credential post while the source's previous one
 # is still being checked (cp door/policy/policy.go sentenceBusy), and how
 # long and how often the client posts again.
@@ -169,7 +180,11 @@ class Flows:
         return door.client.start(trace, door, prompt=prompt, kc_action=kc_action, with_pkce=with_pkce)
 
     def _post(self, trace, form, fields):
-        """Post the page's form. The api's door admits one credential post per
+        """Post the page's form, and read the answer as a door page."""
+        return trace.see(self._send_form(form, fields))
+
+    def _send_form(self, form, fields):
+        """Post the page's form and return the answer unread. The api's door admits one credential post per
         source and frees the slot on its next sign-in-history drain pass, so
         a post straight after a password or code can meet its 429 busy page
         (cp door/policy/throttle.go). The door answered that itself, so
@@ -182,7 +197,7 @@ class Flows:
         while True:
             outcome = self._t.navigate("POST", form.action, merged)
             if not _door_busy(outcome):
-                return trace.see(outcome)
+                return outcome
             if self._clock.now() >= deadline:
                 raise FactFailed(f"The door still held this device's previous credential post after "
                                  f"{DOOR_BUSY_CEILING} s.", fact="door admits the post",
@@ -661,6 +676,49 @@ class Flows:
             self._finish(trace, door, outcome, verifier, account)
             result += "; the new password signs in"
         return result
+
+    def device_join_leg(self, trace, label, register_url):
+        """A person's device joining the private network by signing in at the
+        home door (geekdojo/geekdojo-brain#1035): the device's registration
+        URL, which the coordinator answers by sending the browser to the
+        door; the account's password there; the callback the door returns
+        the browser to, which the coordinator answers with its confirmation
+        page; and that page's own form. It passes only on the coordinator's
+        registered page. A door page instead of the callback, the apps'
+        no-access page among them, fails naming what it says."""
+        account = self._state.load(label)
+        coordinator = urllib.parse.urlsplit(register_url).hostname
+        start = self._t.navigate("GET", register_url)
+        if isinstance(start, Redirect) or urllib.parse.urlsplit(start.url).hostname == coordinator:
+            raise FactFailed("The registration page did not send the browser to the home door to sign in.",
+                             fact="sign-in offered", page_id=getattr(start, "page_id", "redirect"))
+        page = self._expect(trace.see(start), "login-login")
+        outcome = self._send_form(page.form("kc-form-login"),
+                                  {"username": account["username"], "password": account["password"]})
+        if isinstance(outcome, Redirect):
+            raise FactFailed("The home door sent the browser somewhere other than the coordinator.",
+                             fact="callback", page_id="redirect")
+        at = urllib.parse.urlsplit(outcome.url)
+        if at.hostname != coordinator or not at.path.startswith(JOIN_CONFIRM_PATH):
+            shown = trace.see(outcome)
+            said = pages.message(shown)
+            raise FactFailed(f"The home door showed {shown.step} ({shown.page_id}) instead of returning to the "
+                             f"coordinator" + (f", saying: {said}" if said else "")
+                             + ("" if said.endswith(".") else "."), fact="sign-in admitted", page_id=shown.page_id)
+        trace.page_ids.append(JOIN_CONFIRM_PAGE)
+        posts = [f for f in pages.forms(outcome.body) if f.method == "post"]
+        if outcome.status != 200 or len(posts) != 1:
+            raise FactFailed(f"The coordinator's confirmation page (HTTP {outcome.status}) held {len(posts)} "
+                             f"forms to confirm with, not one.", fact="confirmation", page_id=JOIN_CONFIRM_PAGE)
+        done = self._t.navigate("POST", urllib.parse.urljoin(outcome.url, posts[0].action), posts[0].fields)
+        said = "" if isinstance(done, Redirect) else pages.title(done.body)
+        if isinstance(done, Redirect) or done.status != 200 or said not in JOIN_REGISTERED:
+            raise FactFailed(f"The coordinator answered the confirmation with "
+                             f"{'a redirect' if isinstance(done, Redirect) else f'HTTP {done.status}'}"
+                             + (f" titled {said!r}" if said else "") + ", not its registered page.",
+                             fact="device registered", page_id=JOIN_CONFIRM_PAGE)
+        trace.page_ids.append(JOIN_DONE_PAGE)
+        return f"registered: {said}"
 
     def negative(self, trace, name, label, door_name):
         expected = NEGATIVES[name]

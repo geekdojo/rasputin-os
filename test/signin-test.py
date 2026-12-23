@@ -2959,6 +2959,111 @@ class AdministratorReset(unittest.TestCase):
         self.assertEqual(st.load("tgt")["password"], self.TGT_OLD)
 
 
+# ------------------------------------------------- TC-1035-30 device-join-leg
+
+JOIN_REGISTER = "https://kc959.local/register/reg-1035"
+JOIN_CALLBACK = "https://kc959.local/oidc/callback"
+JOIN_CONFIRM = "/register/confirm/reg-1035"
+# Headscale 0.29.7's confirmation page (hscontrol/templates/register_confirm.go)
+# and its registered page (hscontrol/oidc.go renderRegistrationSuccessTemplate):
+# neither carries a data-page-id.
+JOIN_CONFIRM_PAGE = (f'<!DOCTYPE html><html><head><title>Headscale - Confirm node registration</title></head><body>'
+                     f'<h2>Confirm node registration</h2><form method="POST" action="{JOIN_CONFIRM}">'
+                     '<input type="hidden" name="headscale_register_confirm" value="csrf-1035">'
+                     '<button type="submit">Confirm registration</button></form></body></html>').encode()
+JOIN_DONE_PAGE = (b'<!DOCTYPE html><html><head><title>Headscale - Node Registered</title></head><body>'
+                  b'<h1>Node registered</h1><p>You can now close this window.</p></body></html>')
+NO_ACCESS = "Your account doesn't have access to apps yet. Ask an administrator."
+NO_ACCESS_PAGE = ('<html><body data-page-id="login-error" data-rasputin-theme="rasputin">'
+                  f'<p class="instruction kc-feedback-text">{NO_ACCESS.replace(chr(39), "&#39;")}</p>'
+                  '</body></html>').encode()
+
+
+class JoinFake:
+    """The coordinator and the home door for one device's join: the
+    registration URL sends the browser to the door, whose sign-in form's
+    post answers with `after_post`; the coordinator's callback leads to its
+    confirmation page, whose form's post registers the device."""
+
+    def __init__(self, after_post="callback", register_status=302):
+        self.after_post = after_post
+        self.register_status = register_status
+        self.calls = []
+        self.confirmed = None
+
+    def __call__(self, method, url, headers, body):
+        split = urllib.parse.urlsplit(url)
+        form = dict(urllib.parse.parse_qsl(body.decode(), keep_blank_values=True)) if body else {}
+        self.calls.append(f"{method} {split.hostname}{split.path}")
+        if split.hostname == "kc959.local" and split.path == "/register/reg-1035":
+            if self.register_status != 302:
+                return 200, [("Content-Type", "text/html")], b"<html><body>headscale register</body></html>"
+            return 302, [("Location", "https://sso-kc959.local:19591/realms/rasputin/protocol/openid-connect/auth"
+                                      "?client_id=rasputin-mesh&state=s&prompt=login"),
+                         ("Set-Cookie", "state_s=s; Path=/oidc/callback; Secure; HttpOnly; SameSite=Lax")], b""
+        if split.path.endswith("/protocol/openid-connect/auth"):
+            return 200, [("Content-Type", "text/html")], LOGIN_PAGE
+        if method == "POST" and split.path.endswith("/login-actions/authenticate"):
+            self.posted = form
+            if self.after_post == "no-access":
+                return 200, [("Content-Type", "text/html")], NO_ACCESS_PAGE
+            return 302, [("Location", JOIN_CALLBACK + "?code=code-1035&state=s")], b""
+        if split.hostname == "kc959.local" and split.path == "/oidc/callback":
+            if "state_s=s" not in headers.get("Cookie", ""):
+                return 400, [], b"no state cookie"
+            return 303, [("Location", JOIN_CONFIRM)], b""
+        if split.hostname == "kc959.local" and split.path == JOIN_CONFIRM:
+            if method == "GET":
+                return 200, [("Content-Type", "text/html")], JOIN_CONFIRM_PAGE
+            self.confirmed = form
+            return 200, [("Content-Type", "text/html")], JOIN_DONE_PAGE
+        return 404, [], b"not found"
+
+
+class DeviceJoinLeg(unittest.TestCase):
+    """TC-1035-30: the device-join-leg verb against fixture pages."""
+
+    def setUp(self):
+        self.state = state_dir(self)
+        State(self.state, os.getuid()).save("p", {"label": "p", "username": "p-user", "password": "p-password-1035"})
+
+    def go(self, fake, url=JOIN_REGISTER):
+        code, out, err = run(["device-join-leg", "--state", self.state, "--doors", write_doors(), "--ca", "/unused",
+                              "--label", "p", "--register-url", url], fake)
+        self.assertRegex(out, LINE)
+        self.assertEqual(out.count("\n"), 1, out)
+        self.assertNotIn("p-password-1035", out + err)
+        return code, out
+
+    def test_tc_1035_30_signs_in_confirms_and_passes(self):
+        fake = JoinFake()
+        code, out = self.go(fake)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "signin device-join-leg PASS registered: Headscale - Node Registered; "
+                              "pages=login-login,headscale-register-confirm,headscale-registered\n")
+        self.assertEqual((fake.posted["username"], fake.posted["password"]), ("p-user", "p-password-1035"))
+        self.assertEqual(fake.confirmed, {"headscale_register_confirm": "csrf-1035"})
+
+    def test_tc_1035_30_the_no_access_page_fails_naming_it(self):
+        fake = JoinFake(after_post="no-access")
+        code, out = self.go(fake)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, "signin device-join-leg FAIL fact=sign-in admitted: The home door showed error "
+                              f"(login-error) instead of returning to the coordinator, saying: {NO_ACCESS}\n")
+        self.assertIsNone(fake.confirmed)
+        self.assertFalse(any("/oidc/callback" in c for c in fake.calls), fake.calls)
+
+    def test_tc_1035_30_a_registration_page_with_no_sign_in_fails(self):
+        code, out = self.go(JoinFake(register_status=200))
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL fact=sign-in offered: The registration page did not send the browser to the home door", out)
+
+    def test_tc_1035_30_a_url_that_is_not_https_is_inconclusive(self):
+        code, out = self.go(JoinFake(), "http://kc959.local/register/reg-1035")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--register-url is not an https:// URL", out)
+
+
 if __name__ == "__main__":
     # The tests are loaded from this file's own globals, not by unittest.main,
     # which looks up sys.modules["__main__"]: under python3 -m trace that is

@@ -165,6 +165,25 @@ def parse(body, stock_theme=False):
     return Page(found, parser.forms, parser.text_by_id, body)
 
 
+def forms(body):
+    """Every <form> in any HTML page, Keycloak's or not: the private network
+    coordinator's confirmation page has no data-page-id
+    (geekdojo/geekdojo-brain#1035)."""
+    parser = _FormParser()
+    parser.feed(body or "")
+    parser.close()
+    return parser.forms
+
+
+_TITLE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.S | re.I)
+
+
+def title(body):
+    """The page's <title>, whitespace collapsed, or ''."""
+    match = _TITLE.search(body or "")
+    return " ".join(html.unescape(match.group(1)).split()) if match else ""
+
+
 # A JavaScript string literal as FreeMarker's ?c writes it, or a bare word.
 _JS_VALUE = r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|[A-Za-z0-9_.\-]+)'
 _JS_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
