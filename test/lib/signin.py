@@ -11,6 +11,7 @@
     signin.py reset-password administrator --target T   (same options)
     signin.py set-password --new-password-file F [--then-sign-in]   (same options)
     signin.py device-join-leg --register-url URL   (same options)
+    signin.py app-code-flow --client-id ID --redirect-uri URI   (same options)
     signin.py negative bad-origin|bad-rpid|no-up|no-uv|bad-signature|bad-challenge|
                        replay|admin-password-alone|no-app-access|
                        pkce-wrong-verifier|pkce-absent
@@ -54,6 +55,16 @@ door returns to the coordinator's callback and the coordinator's
 confirmation form is posted. It passes only on the coordinator's
 registered page; any door page instead, the apps' no-access page among them,
 fails as fact=sign-in admitted, naming what the page says.
+
+app-code-flow (geekdojo/geekdojo-brain#1032) is an outside app's sign-in:
+the code flow of the public PKCE client --client-id (an ext-<n> client) at
+--door (an outside app's is --door app), returning to --redirect-uri, with the
+label's password and any authenticator code it holds. The client is always
+the public one, whatever the doors file says of the door, since the app
+holds its own verifier. It passes once the code is exchanged for an ID token
+naming the account. A return address the identity service does not hold for
+the client is refused on the door's error page, and fails naming what that
+page says.
 
 The PASS line carries roles=<the account's console roles> after a console
 sign-in and rp_id=<the page's RP ID> after a passkey's enrolment or sign-in.
@@ -184,6 +195,9 @@ def build_parser():
     setpw.add_argument("--then-sign-in", action="store_true", help="sign in with the new password after")
     verbs.add_parser("device-join-leg", parents=[keycloak]).add_argument(
         "--register-url", required=True, help="the https:// registration URL the device printed")
+    code_flow = verbs.add_parser("app-code-flow", parents=[keycloak])
+    code_flow.add_argument("--client-id", required=True, help="the outside app's public client id")
+    code_flow.add_argument("--redirect-uri", required=True, help="the return address the flow asks for")
     verbs.add_parser("negative", parents=[keycloak]).add_argument("what", choices=sorted(flows.NEGATIVES))
     for verb in ("legacy-register", "legacy-sign-in"):
         verbs.add_parser(verb, parents=[old]).add_argument("--jar", help=JAR_HELP)
@@ -327,6 +341,8 @@ def run_verb(args, clock, rng, passkeys, opener_factory, state, log, trace, held
         if split.scheme != "https" or not split.hostname:
             raise Inconclusive("Bad arguments: --register-url is not an https:// URL.")
         extra_hosts.add(split.hostname)
+    if args.verb == "app-code-flow" and not urllib.parse.urlsplit(args.redirect_uri).scheme:
+        raise Inconclusive("Bad arguments: --redirect-uri is not an absolute address.")
     doors, transport = load_doors(args.doors, lambda hosts, stops: Transport(
         opener_factory(args), set(hosts) | extra_hosts, jar, state, log, stops), state, rng)
     verbs = flows.Flows(transport, doors, state, soft, passkeys, clock, rng, log)
@@ -351,6 +367,9 @@ def run_verb(args, clock, rng, passkeys, opener_factory, state, log, trace, held
         detail = f"{verbs.set_password(trace, args.label, args.door, new_password, args.then_sign_in)}; "
     elif args.verb == "device-join-leg":
         detail = f"{verbs.device_join_leg(trace, args.label, args.register_url)}; "
+    elif args.verb == "app-code-flow":
+        outside = console.PublicClient(transport, state, rng)
+        detail = f"{verbs.app_code_flow(trace, args.label, args.door, args.client_id, args.redirect_uri, outside)}; "
     else:
         detail = f"refused: {verbs.negative(trace, args.what, args.label, args.door)}; "
     if args.jar:
