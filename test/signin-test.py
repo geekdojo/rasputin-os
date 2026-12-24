@@ -151,6 +151,14 @@ def write_doors(_state=None):
 
 # --------------------------------------------------------------- Keycloak fake
 
+# The Rasputin theme's error page for a return address the realm does not
+# hold for the client (cp ui/identity-theme error.ftl, messages_en
+# invalidRedirectUriMessage).
+INVALID_REDIRECT = "The app asked to return somewhere sign-in doesn't allow. Ask an administrator."
+INVALID_REDIRECT_PAGE = ('<html><body data-page-id="login-error" data-rasputin-theme="rasputin">'
+                         '<div id="kc-error-message" role="alert"><p class="instruction kc-feedback-text">'
+                         f'{INVALID_REDIRECT.replace(chr(39), "&#39;")}</p></div></body></html>').encode()
+
 
 class KeycloakFake:
     """An opener standing in for Keycloak. Each step is scripted with the
@@ -160,8 +168,15 @@ class KeycloakFake:
     the challenge (S256). Posts are checked against `forms` (page id ->
     [(form id, field names)]) when given."""
 
-    def __init__(self, forms=None):
+    def __init__(self, forms=None, clients=None):
         self.forms = forms
+        # clients: client id -> its one return address, as the realm holds
+        # it; an authorization request for any other pair gets Keycloak's
+        # invalid-redirect error page. None takes every request.
+        self.clients = clients
+        # Each authorization request and token post: (URL less its query, fields).
+        self.auth_queries = []
+        self.token_forms = []
         self.queue = []
         self.served = []
         self.current = None
@@ -221,6 +236,9 @@ class KeycloakFake:
         query = dict(urllib.parse.parse_qsl(split.query))
         form = dict(urllib.parse.parse_qsl(body.decode(), keep_blank_values=True)) if body else {}
         if split.path.endswith("/protocol/openid-connect/auth"):
+            self.auth_queries.append((split._replace(query="").geturl(), query))
+            if self.clients is not None and self.clients.get(query.get("client_id")) != query.get("redirect_uri"):
+                return 400, [("Content-Type", "text/html")], INVALID_REDIRECT_PAGE
             self.pending = {"redirect_uri": query["redirect_uri"], "state": query["state"],
                             "challenge": query.get("code_challenge")}
             if not query.get("code_challenge"):
@@ -229,6 +247,7 @@ class KeycloakFake:
         if split.path.endswith("/protocol/openid-connect/logout"):
             return self._redirect(query["post_logout_redirect_uri"])
         if split.path.endswith("/protocol/openid-connect/token"):
+            self.token_forms.append((url, form))
             challenge = self.codes.pop(form.get("code"), None)
             if challenge is None or pkce.challenge(form.get("code_verifier", "")) != challenge:
                 return 400, [], json.dumps({"error": "invalid_grant"}).encode()
@@ -3062,6 +3081,69 @@ class DeviceJoinLeg(unittest.TestCase):
         code, out = self.go(JoinFake(), "http://kc959.local/register/reg-1035")
         self.assertEqual(code, 2, out)
         self.assertIn("--register-url is not an https:// URL", out)
+
+
+# ------------------------------------------------- TC-1032-31 app-code-flow
+
+EXT_CLIENT = "ext-1"
+EXT_RETURN = "https://pve.example.test/callback"
+APP_AUTH = "https://signin.kc959.internal:19591/realms/rasputin/protocol/openid-connect/auth"
+APP_TOKEN = "https://signin.kc959.internal:19591/realms/rasputin/protocol/openid-connect/token"
+
+
+class AppCodeFlow(unittest.TestCase):
+    """TC-1032-31: the app-code-flow verb, an outside ext-<n> public PKCE
+    client's code flow at the app door, against a fake realm that holds one
+    exact return address for the client."""
+
+    def setUp(self):
+        self.state = state_dir(self)
+        State(self.state, os.getuid()).save("a", {"label": "a", "username": "a-user", "password": "a-password-1032"})
+        self.fake = KeycloakFake(clients={EXT_CLIENT: EXT_RETURN})
+        self.fake.script([LOGIN_PAGE])
+
+    def go(self, redirect_uri):
+        code, out, err = run(["app-code-flow", "--state", self.state, "--doors", write_doors(), "--ca", "/unused",
+                              "--label", "a", "--door", "app", "--client-id", EXT_CLIENT, "--redirect-uri", redirect_uri],
+                             self.fake)
+        self.assertRegex(out, LINE)
+        self.assertEqual(out.count("\n"), 1, out)
+        self.assertNotIn("a-password-1032", out + err)
+        return code, out
+
+    def test_tc_1032_31_the_code_flow_completes_and_exits_0(self):
+        code, out = self.go(EXT_RETURN)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, f"signin app-code-flow PASS the code flow for {EXT_CLIENT} ended in an ID token; "
+                              "pages=login-login\n")
+        # The request is the outside client's own, at the app door, with PKCE S256...
+        ((auth_url, auth),) = self.fake.auth_queries
+        self.assertEqual(auth_url, APP_AUTH)
+        self.assertEqual((auth["client_id"], auth["redirect_uri"], auth["code_challenge_method"]),
+                         (EXT_CLIENT, EXT_RETURN, "S256"))
+        self.assertEqual(self.fake.posts[0][1], {"username": "a-user", "password": "a-password-1032"})
+        # ...and the exchange is a public client's: no secret, the verifier the
+        # fake checked against the challenge, the same client and return address.
+        ((token_url, token),) = self.fake.token_forms
+        self.assertEqual(token_url, APP_TOKEN)
+        self.assertEqual((token["client_id"], token["redirect_uri"]), (EXT_CLIENT, EXT_RETURN))
+        self.assertEqual(pkce.challenge(token["code_verifier"]), auth["code_challenge"])
+        self.assertNotIn("client_secret", token)
+        self.assertEqual(State(self.state, os.getuid()).load("a")["user_id"], "user-1")
+
+    def test_tc_1032_31_a_wrong_return_address_exits_1_with_the_refusal(self):
+        code, out = self.go("https://pve.example.test/elsewhere")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, "signin app-code-flow FAIL fact=page: The server showed error (login-error) where the "
+                              f"client expected login-login, saying: {INVALID_REDIRECT}\n")
+        self.assertEqual(self.fake.posts, [])
+        self.assertEqual(self.fake.token_forms, [])
+
+    def test_tc_1032_31_a_return_address_that_is_not_absolute_is_inconclusive(self):
+        code, out = self.go("pve.example.test/callback")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--redirect-uri is not an absolute address", out)
+        self.assertEqual(self.fake.auth_queries, [])
 
 
 if __name__ == "__main__":

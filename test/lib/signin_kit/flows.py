@@ -18,6 +18,7 @@ image (geekdojo/geekdojo-brain#993).
 """
 
 import base64
+import copy
 import urllib.parse
 
 from . import pages
@@ -124,6 +125,14 @@ class Door:
 
     def endpoint(self, name):
         return f"{self.realm}/protocol/openid-connect/{name}"
+
+    def for_client(self, client_id, redirect_uri, client):
+        """This door's realm, signed in to by another client: an outside
+        app's (geekdojo/geekdojo-brain#1032), with its own return address
+        and no sign-out address."""
+        door = copy.copy(self)
+        door.client_id, door.redirect_uri, door.post_logout_uri, door.client = client_id, redirect_uri, "", client
+        return door
 
 
 class Trace:
@@ -719,6 +728,21 @@ class Flows:
                              fact="device registered", page_id=JOIN_CONFIRM_PAGE)
         trace.page_ids.append(JOIN_DONE_PAGE)
         return f"registered: {said}"
+
+    def app_code_flow(self, trace, label, door_name, client_id, redirect_uri, client):
+        """An outside app's sign-in (geekdojo/geekdojo-brain#1032): the
+        authorization code flow of the public PKCE client client_id at the
+        door, returning to redirect_uri, signed in to by client (the public
+        client the composition root builds, which holds the verifier). It
+        passes once the code is exchanged for an ID token naming the
+        account. A return address the identity service does not hold for
+        the client is refused on its error page, and that fails naming what
+        the page says."""
+        door = self.door(door_name).for_client(client_id, redirect_uri, client)
+        account = self._state.load(label)
+        outcome, verifier = self._sign_in(trace, door, account, self._method_for(account))
+        self._finish(trace, door, outcome, verifier, account)
+        return f"the code flow for {client_id} ended in an ID token"
 
     def negative(self, trace, name, label, door_name):
         expected = NEGATIVES[name]
