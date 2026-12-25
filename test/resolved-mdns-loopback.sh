@@ -12,7 +12,7 @@
 # being probed and its own announcement completes the probe as a rival: resolved
 # decides it lost and renames the host (bench -> bench4), and the .local name is
 # gone. Upstream reverted that in 658e5ac06f80 (in 258.8). The image carried the
-# revert as a Buildroot global patch for 258.7; its 258.12 (Buildroot 2026.08.2)
+# revert as a Buildroot global patch for 258.7; its 258.12 (Buildroot 2026.08.3)
 # has the revert upstream, so no patch is carried. CI runs this check on
 # the systemd source each defconfig's Buildroot actually builds, after patching.
 #

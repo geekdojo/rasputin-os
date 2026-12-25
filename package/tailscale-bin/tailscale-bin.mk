@@ -15,7 +15,7 @@
 #
 ################################################################################
 
-TAILSCALE_BIN_VERSION = 1.102.4
+TAILSCALE_BIN_VERSION = 1.104.7
 TAILSCALE_BIN_SITE = https://pkgs.tailscale.com/stable
 
 ifeq ($(BR2_aarch64),y)

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the seal-key oneshot, rasputin-seal-key.service, against
-# REAL systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the
+# REAL systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3 builds into the
 # image), with the shipped units and one docker volume standing in for the
 # persistent partition across four separate containers, one per boot
 # (geekdojo/geekdojo-brain#803).

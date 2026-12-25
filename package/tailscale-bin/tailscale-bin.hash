@@ -1,4 +1,4 @@
 # Computed locally from the downloaded tarballs and cross-checked against
 # Tailscale's published https://pkgs.tailscale.com/stable/<tarball>.sha256
-sha256  50748df1045e60b5b695f19f4c56b0da36c019948b440fb456b6584a50f0d8b9  tailscale_1.102.4_amd64.tgz
-sha256  9dd1e6a592a014bbaea0103167ffe299adeda4ba14e078ce9c2895364f6c4c3f  tailscale_1.102.4_arm64.tgz
+sha256  e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c  tailscale_1.104.7_amd64.tgz
+sha256  d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484  tailscale_1.104.7_arm64.tgz

@@ -3,7 +3,7 @@
 # keycloak-db.service, keycloak.service's hooks (geekdojo/geekdojo-brain#973),
 # and the configuration the image bakes for them (geekdojo/geekdojo-brain#974,
 # Identity 2.6), against REAL systemd 258.11 as PID 1 (the
-# nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image) with the REAL pinned
+# nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3 builds into the image) with the REAL pinned
 # Keycloak and Java runtime, each downloaded for this machine's architecture
 # and checked against its package's .hash file, and Keycloak built with the
 # pinned api tarball's identity/keycloak-build.conf as package/keycloak builds

@@ -10,6 +10,11 @@
     "licence": "BSD-3-Clause"
   },
   {
+    "ref": "headscale/headscale:0.29.9@sha256:283bc78297214ae91da36c90ac0ee71c81a98afc2d47e0f4bd1eecde049ae1c8",
+    "packages": "debian",
+    "licence": "BSD-3-Clause"
+  },
+  {
     "ref": "freeradius/freeradius-server:3.2.10-alpine@sha256:01b03eb6a699683727b0bd8ae34e6b9a7bf5a9716dccd4893535a678e27dfbe2",
     "packages": "alpine",
     "licence": "GPL-2.0 and LGPL-2.1 (FreeRADIUS, FR:COPYRIGHT:18-35); Alpine packages as each records in L:",
@@ -20,6 +25,20 @@
         "commit": "9071ea041b9172e52eabbba91619afaf3a238795",
         "paths": ["opt/", "docker-entrypoint.sh"],
         "evidence": {"path": "opt/sbin/radiusd", "text": "FreeRADIUS Version 3.2.10 (git #9071ea041)"}
+      }
+    ]
+  },
+  {
+    "ref": "freeradius/freeradius-server:3.2.11-alpine@sha256:3573f5701d8e47d88016f2e306444f4e0b2860a09720a4f17f4cc068fe85c316",
+    "packages": "alpine",
+    "licence": "GPL-2.0 and LGPL-2.1 (FreeRADIUS, FR:COPYRIGHT:18-35); Alpine packages as each records in L:",
+    "built": [
+      {
+        "name": "freeradius-server",
+        "git": "https://github.com/FreeRADIUS/freeradius-server.git",
+        "commit": "6f62142bc4bada1fcfe189d8a54855594f4ad68f",
+        "paths": ["opt/", "docker-entrypoint.sh"],
+        "evidence": {"path": "opt/sbin/radiusd", "text": "FreeRADIUS Version 3.2.11 (git #6f62142bc)"}
       }
     ]
   }

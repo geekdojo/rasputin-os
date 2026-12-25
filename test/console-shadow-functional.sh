@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the console root password's arrangement on this image,
-# against REAL systemd-tmpfiles 258.11 — the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2
+# against REAL systemd-tmpfiles 258.11 — the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3
 # builds into the image — and the real tmpfiles.d line and helper from the
 # rootfs overlay. geekdojo/geekdojo-brain#546.
 #

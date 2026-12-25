@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for persistent journal storage, against REAL systemd 258.11 —
-# the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image — using the journald
+# the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3 builds into the image — using the journald
 # drop-in and the tmpfiles file from the rootfs overlay exactly as they ship.
 # geekdojo/geekdojo-brain#601.
 #

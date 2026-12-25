@@ -2,7 +2,7 @@
 #
 # f43-systemd.sh — the container image the systemd functional tests run in:
 # Fedora 43 with systemd 258.11, the nearest Fedora 43 build to the 258.12
-# Buildroot 2026.08.2 builds into the image. Sourced, never run (geekdojo/geekdojo-brain#754).
+# Buildroot 2026.08.3 builds into the image. Sourced, never run (geekdojo/geekdojo-brain#754).
 #
 #   f43_systemd_image TAG
 #
@@ -12,7 +12,7 @@
 #
 # Why exactly 258.11. What systemd-tmpfiles and journald do with a line here is
 # what they do on a node only if they are the same release. The image runs
-# 258.12 (Buildroot 2026.08.2), which Fedora 43 never built: its last 258.x
+# 258.12 (Buildroot 2026.08.3), which Fedora 43 never built: its last 258.x
 # update is 258.11 (Bodhi, stable 2026-10-01). So these tests run one stable
 # patch below the image, a stated gap, and move to the image's release when
 # Fedora 43 ships it or the image moves to a release it does ship. The exact

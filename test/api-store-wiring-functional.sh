@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for how rasputin-api.service is wired to the secrets store,
-# against REAL systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds
+# against REAL systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3 builds
 # into the image), with the shipped api and store units and one docker volume
 # standing in for the persistent partition (geekdojo/geekdojo-brain#757).
 #

@@ -9,6 +9,6 @@ config BR2_PACKAGE_CADDY
 	  ships the leaves, never Caddy's ACME).
 
 	  A pre-built pure-Go static release binary (CGO-free, so it runs on the
-	  musl userland with no extra deps). See package/caddy/caddy.mk.
+	  image with no extra runtime deps). See package/caddy/caddy.mk.
 
 	  https://caddyserver.com
