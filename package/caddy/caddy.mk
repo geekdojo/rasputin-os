@@ -5,15 +5,15 @@
 # Vendored pre-built stock Caddy release binary (ADR-0004 §7), same model as
 # rasputin-api: a flat release tarball, per-arch, binary installed to
 # /usr/bin/caddy. The node-local reverse proxy the agent runs to front apps.
-# Caddy is a CGO-free pure-Go static binary, so it runs on the musl userland
-# with no extra runtime deps.
+# Caddy is a CGO-free pure-Go static binary, so it does not depend on the
+# image's C library and needs no extra runtime deps.
 #
 # Bump VERSION and refresh caddy.hash from the release's *_checksums.txt
 # (sha512) when updating.
 #
 ################################################################################
 
-CADDY_VERSION = 2.11.4
+CADDY_VERSION = 2.11.9
 CADDY_SITE = https://github.com/caddyserver/caddy/releases/download/v$(CADDY_VERSION)
 
 ifeq ($(BR2_aarch64),y)
