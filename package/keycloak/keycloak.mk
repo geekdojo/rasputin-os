@@ -56,7 +56,7 @@
 #
 ################################################################################
 
-KEYCLOAK_VERSION = 26.8.2
+KEYCLOAK_VERSION = 26.8.4
 KEYCLOAK_SITE = https://repo1.maven.org/maven2/org/keycloak/keycloak-quarkus-dist/$(KEYCLOAK_VERSION)
 KEYCLOAK_SOURCE = keycloak-quarkus-dist-$(KEYCLOAK_VERSION).tar.gz
 
@@ -69,7 +69,7 @@ KEYCLOAK_ACTUAL_SOURCE_SITE = $(call github,keycloak,keycloak,$(KEYCLOAK_VERSION
 # groupId:artifactId:version. The dist names each jar
 # lib/lib/*/<groupId>.<artifactId>-<version>.jar.
 KEYCLOAK_GPL_JARS = \
-	com.mysql:mysql-connector-j:9.7.0 \
+	com.mysql:mysql-connector-j:26.7.0 \
 	io.smallrye.classfile:jdk-classfile-backport:26 \
 	jakarta.annotation:jakarta.annotation-api:3.0.0 \
 	jakarta.el:jakarta.el-api:6.0.1 \
@@ -84,7 +84,7 @@ KEYCLOAK_GPL_JARS = \
 	net.java.dev.jna:jna:5.8.0 \
 	org.eclipse.angus:angus-mail:2.0.5 \
 	org.eclipse.parsson:parsson:1.1.9 \
-	org.mariadb.jdbc:mariadb-java-client:3.5.10
+	org.mariadb.jdbc:mariadb-java-client:3.5.11
 
 # keycloak-gav COORD,N: field N of groupId:artifactId:version.
 keycloak-gav = $(word $(2),$(subst :, ,$(1)))
