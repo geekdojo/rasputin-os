@@ -765,6 +765,7 @@ SSH_LOG="$TMP/ssh.log"
 ssh_guest() {
 	printf '%s\n--\n' "$1" >>"$SSH_LOG"
 	case "$1" in
+		"cat /run/rasputin-store-rollback/outcome") printf 'outcome=refused\r\n' ;;
 		"awk "*growpart.log*) printf '%s\r\n' "$GROWN_SAYS" ;;
 		"df -k "*identity-rolled-back.tar.partial*) printf '%s\r\n' "$SPACE_SAYS" ;;
 		*"journalctl -b -u keycloak-db.service"*) printf '%s\r\n' "$CAUSE_SAYS" ;;
@@ -831,12 +832,18 @@ check "TC-1009-18 cf3_gate_boot3: no record is one fail" "$(holds '[ "$FAILS" = 
 # What a failed copy-back leaves behind is printed: the space and the cause.
 SPACE_SAYS="/dev/vda5 499656 499656 0 100% /var/lib/rasputin" CAUSE_SAYS="tar: write error: No space left on device" RECORD_SAYS=failed
 gate cf3_gate_boot3
-check "cf3_gate_boot3: a failed copy-back prints the free space and the unit's own error, and keeps the journal for the secrets scan" \
-	"$(holds 'contains "boot 3 space (KiB): /dev/vda5 499656 499656 0 100%" "$OUT" && contains "boot 3 cause: tar: write error: No space left on device" "$OUT" && contains "No space left on device" "$(cat "$WORK/gate-cause.log")"')" "$OUT"
+check "cf3_gate_boot3: a failed copy-back prints the unit's own error, and keeps the journal for the secrets scan" \
+	"$(holds 'contains "boot 3 cause: tar: write error: No space left on device" "$OUT" && contains "No space left on device" "$(cat "$WORK/gate-cause.log")"')" "$OUT"
 RECORD_SAYS=restored
 gate cf3_gate_boot3
-check "cf3_gate_boot3: a restore prints the space and no cause" \
-	"$(holds '[ "$FAILS" = 0 ] && contains "boot 3 space (KiB): " "$OUT" && ! contains " cause: " "$OUT"')" "$FAILS|$OUT"
+check "cf3_gate_boot3: a restore prints no cause" \
+	"$(holds '[ "$FAILS" = 0 ] && ! contains " cause: " "$OUT"')" "$FAILS|$OUT"
+for ARCH in amd64 arm64; do
+	gate cf3_boot3_record
+	check "cf3_boot3_record $ARCH: the space and the store gate's record, a notice on arm64 only, no assertion" \
+		"$(holds '[ "$RC|$FAILS" = "0|0" ] && contains "boot 3 space (KiB): /dev/vda5 499656 499656 0 100%" "$OUT" && contains "boot 3 store gate: outcome=refused" "$OUT" && [ "$(printf "%s\n" "$OUT" | grep -c "^::notice::.*copy-back after the fallback did not run")" = "$([ "$ARCH" = arm64 ] && echo 1 || echo 0)" ]')" "$RC|$FAILS|$OUT"
+done
+ARCH=amd64
 CF3_GATE=no
 gate cf3_gate_boot3
 check "TC-1009-18 cf3_gate_boot3 when the base has no gate: nothing runs" "$(yes_if test "$RC|$OUT|$SSHED" = "0||")" "$RC|$OUT|$SSHED"

@@ -96,13 +96,16 @@
 #       reason, and the unit's journal for this boot, which holds the failed
 #       command's own error (the gate's reason names no tool). The journal is
 #       kept in $WORK/gate-cause.log too, so the secrets scan reads it.
+#   cf3_boot3_record
+#       Prints what boot 3 leaves unasserted, on both arches: cf3_space, the
+#       secrets store's version gate outcome and reason, and on arm64 one
+#       ::notice:: that the identity copy-back did not run. No assertion.
 #   cf3_gate_boot3
 #       Boot 3, when the base ships the gate: waits for the gate's record,
 #       then one pass or one fail on its outcome being cf3_rollback_want's;
 #       on `restored`, the set-aside copy 0600 0:0 and the marker at the
-#       base's version, each one pass or one fail. Prints cf3_space either
-#       way, and cf3_gate_cause when the outcome is not the wanted one. 2,
-#       with CF3_WHY, when cf3_rollback_want ends the run.
+#       base's version, each one pass or one fail. Prints cf3_gate_cause
+#       when the outcome is not the wanted one. 2, with CF3_WHY, when cf3_rollback_want ends the run.
 
 operator_env() {
 	# shellcheck disable=SC2034 # read by smoke-signin.sh
@@ -266,6 +269,13 @@ journalctl -b -u keycloak-db.service -o short-monotonic --no-pager | head -n 60"
 	sed "s/^/    $1 cause: /" "$WORK/gate-cause.log"
 }
 
+cf3_boot3_record() {
+	cf3_space "boot 3"
+	ssh_guest "cat /run/rasputin-store-rollback/outcome" 2>&1 | tr -d '\r' | sed 's/^/    boot 3 store gate: /'
+	[ "$ARCH" = arm64 ] || return 0
+	echo "::notice::update-smoke ($ARCH): the identity service is masked here, so the identity copy-back after the fallback did not run and this leg says nothing about it"
+}
+
 cf3_record_probe() {
 	_cr=$(ssh_guest "sed -n 's/^outcome=//p' /run/rasputin-identity-rollback/outcome" 2>/dev/null | tr -d '\r')
 	[ -n "$_cr" ] && printf '%s\n' "$_cr"
@@ -278,7 +288,6 @@ cf3_gate_boot3() {
 	_cg_want=$(cf3_rollback_want "$CF3_BASE_KC" "$KC_PIN" "$CF3_COPY") || { CF3_WHY=$_cg_want; return 2; }
 	if ! ss_wait "boot 3: the identity version gate's record" "$BUDGET" "$SS_POLL" cf3_record_probe qemu_alive >/dev/null; then
 		fail "boot 3: the identity version gate wrote no record on the old slot (want $_cg_want)"
-		cf3_space "boot 3"
 		cf3_gate_cause "boot 3"
 		return 0
 	fi
@@ -288,7 +297,6 @@ cf3_gate_boot3() {
 		fail "boot 3: the identity version gate recorded '$SS_LAST', want $_cg_want (base $CF3_BASE_KC, update $KC_PIN, copy $CF3_COPY)"
 		cf3_gate_cause "boot 3"
 	fi
-	cf3_space "boot 3"
 	[ "$_cg_want" = restored ] || return 0
 	_cg_aside=$(ssh_guest "ls -ln /var/lib/rasputin/identity-rolled-back.tar" 2>/dev/null | tr -d '\r' | awk '{ print $1, $3 ":" $4 }')
 	if [ "$_cg_aside" = "-rw------- 0:0" ]; then

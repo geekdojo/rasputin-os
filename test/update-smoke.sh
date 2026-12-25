@@ -1281,6 +1281,7 @@ if boot 3; then
 	# its record is what the base's, the update's and the copy's versions
 	# say it must be; restored leaves the set-aside copy and the base's marker.
 	cf3_gate_boot3 || die "$CF3_WHY"
+	cf3_boot3_record
 	# The CF-3 operator signs in on the old slot after mark-bad and GRUB's
 	# fallback (#1152). api_https_wait fails the run itself.
 	cf3_signin_again 3
