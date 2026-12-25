@@ -393,6 +393,22 @@ same "TC-1042-36 the archive's prefix is <name>-<commit>/" "$(tar -tzf "$gt" | L
 has "TC-1042-36 the fetch was from the recorded URL" "$(cat "$FAKE_SNAP/log")" "git fetch $fr_url"
 has "TC-1042-36 the count line" "$out" "and 1 git sources into $o/git"
 
+# TC-1042-36: release.yml passes OUT relative (`fetch baked-plan.tsv
+# baked-sources`), and git archive runs under `git -C`, so a relative OUT must
+# still mean the caller's directory (the 2026.12.1-dev.424 build failed here).
+snap
+mkdir -p "$tmp/git-rel"
+cp "$tmp/git-plan.tsv" "$tmp/git-rel/baked-plan.tsv"
+bundle_abs="$(cd "$SCRIPTS" && pwd)/source-bundle.sh"
+in_dir() { (cd "$1" && shift && "$@"); }
+run in_dir "$tmp/git-rel" env PATH="$fakebin:$PATH" bash "$bundle_abs" fetch baked-plan.tsv baked-sources
+want_status "TC-1042-36 git fetch into a relative OUT" 0
+if cmp -s "$tmp/git-rel/baked-sources/git/freeradius-server-$fr_commit.tar.gz" "$gt"; then
+	pass "TC-1042-36 a relative OUT gets the same archive, under the caller's directory"
+else
+	flunk "TC-1042-36 a relative OUT did not get the archive" "$(find "$tmp/git-rel")"
+fi
+
 # TC-1042-36: a FETCH_HEAD that is not the commit fails.
 snap
 o="$tmp/git-badhead"
