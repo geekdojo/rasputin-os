@@ -82,12 +82,27 @@
 #       not: one ::notice::. When the fact or the base's marker cannot be
 #       read, CF3_WHY says so and it returns 2, so the caller ends the run.
 #       arm64 masks the identity service: nothing runs.
+#   persist_grown LABEL MIB
+#       One pass or one fail: growpart.log holds a grown: line followed by an
+#       already-full: line, and the persistent filesystem is at least MIB MiB,
+#       so the run is on a data partition the size a board's is.
+#   cf3_space LABEL
+#       Prints the persistent partition's size, used and free space, and the
+#       size of each piece the identity copy-back needs at once: the live
+#       data, the pre-update copy, the set-aside copy and its .partial, and the
+#       unpacked copy. A record, not an assertion.
+#   cf3_gate_cause LABEL
+#       Prints why the identity version gate did not restore: its record's
+#       reason, and the unit's journal for this boot, which holds the failed
+#       command's own error (the gate's reason names no tool). The journal is
+#       kept in $WORK/gate-cause.log too, so the secrets scan reads it.
 #   cf3_gate_boot3
 #       Boot 3, when the base ships the gate: waits for the gate's record,
 #       then one pass or one fail on its outcome being cf3_rollback_want's;
 #       on `restored`, the set-aside copy 0600 0:0 and the marker at the
-#       base's version, each one pass or one fail. 2, with CF3_WHY, when
-#       cf3_rollback_want ends the run.
+#       base's version, each one pass or one fail. Prints cf3_space either
+#       way, and cf3_gate_cause when the outcome is not the wanted one. 2,
+#       with CF3_WHY, when cf3_rollback_want ends the run.
 
 operator_env() {
 	# shellcheck disable=SC2034 # read by smoke-signin.sh
@@ -224,6 +239,33 @@ $CF3_BASE_KC" ]; then
 	fi
 }
 
+CF3_PERSIST=/var/lib/rasputin
+
+persist_grown() {
+	_pg=$(ssh_guest "awk '\$2 == \"grown:\" { g = 1 } g && \$2 == \"already-full:\" { a = 1 } END { print (a ? \"yes\" : \"no\") }' $CF3_PERSIST/growpart.log; df -k $CF3_PERSIST | awk 'NR == 2 { print int(\$2 / 1024) }'" 2>/dev/null | tr -d '\r' | tr '\n' ' ')
+	_pg_mib=${_pg#* }
+	_pg_mib=${_pg_mib% }
+	case "$_pg_mib" in '' | *[!0-9]*) _pg_mib=0 ;; esac
+	if [ "${_pg%% *}" = yes ] && [ "$_pg_mib" -ge "$2" ]; then
+		pass "$1: the persistent partition grew to fill the disk, as on a board ($_pg_mib MiB)"
+	else
+		fail "$1: the persistent partition did not grow to fill the disk: growpart.log grown then already-full '${_pg%% *}', filesystem $_pg_mib MiB, want at least $2: $(ssh_guest "cat $CF3_PERSIST/growpart.log" 2>&1 | tr -d '\r' | tr '\n' '|')"
+	fi
+}
+
+cf3_space() {
+	ssh_guest "df -k $CF3_PERSIST
+for p in identity-db/data identity-preupdate.tar identity-rolled-back.tar identity-rolled-back.tar.partial identity-db/data/.rasputin-rollback-new; do
+	if [ -e $CF3_PERSIST/\$p ]; then du -sk $CF3_PERSIST/\$p; else echo \"absent $CF3_PERSIST/\$p\"; fi
+done" 2>&1 | tr -d '\r' | sed "s/^/    $1 space (KiB): /"
+}
+
+cf3_gate_cause() {
+	ssh_guest "sed -n 's/^reason=/reason: /p' /run/rasputin-identity-rollback/outcome
+journalctl -b -u keycloak-db.service -o short-monotonic --no-pager | head -n 60" 2>&1 | tr -d '\r' >"$WORK/gate-cause.log"
+	sed "s/^/    $1 cause: /" "$WORK/gate-cause.log"
+}
+
 cf3_record_probe() {
 	_cr=$(ssh_guest "sed -n 's/^outcome=//p' /run/rasputin-identity-rollback/outcome" 2>/dev/null | tr -d '\r')
 	[ -n "$_cr" ] && printf '%s\n' "$_cr"
@@ -236,13 +278,17 @@ cf3_gate_boot3() {
 	_cg_want=$(cf3_rollback_want "$CF3_BASE_KC" "$KC_PIN" "$CF3_COPY") || { CF3_WHY=$_cg_want; return 2; }
 	if ! ss_wait "boot 3: the identity version gate's record" "$BUDGET" "$SS_POLL" cf3_record_probe qemu_alive >/dev/null; then
 		fail "boot 3: the identity version gate wrote no record on the old slot (want $_cg_want)"
+		cf3_space "boot 3"
+		cf3_gate_cause "boot 3"
 		return 0
 	fi
 	if [ "$SS_LAST" = "$_cg_want" ]; then
 		pass "boot 3: the identity version gate recorded $_cg_want (base $CF3_BASE_KC, update $KC_PIN, copy $CF3_COPY)"
 	else
 		fail "boot 3: the identity version gate recorded '$SS_LAST', want $_cg_want (base $CF3_BASE_KC, update $KC_PIN, copy $CF3_COPY)"
+		cf3_gate_cause "boot 3"
 	fi
+	cf3_space "boot 3"
 	[ "$_cg_want" = restored ] || return 0
 	_cg_aside=$(ssh_guest "ls -ln /var/lib/rasputin/identity-rolled-back.tar" 2>/dev/null | tr -d '\r' | awk '{ print $1, $3 ":" $4 }')
 	if [ "$_cg_aside" = "-rw------- 0:0" ]; then

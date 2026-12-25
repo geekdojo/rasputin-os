@@ -765,6 +765,9 @@ SSH_LOG="$TMP/ssh.log"
 ssh_guest() {
 	printf '%s\n--\n' "$1" >>"$SSH_LOG"
 	case "$1" in
+		"awk "*growpart.log*) printf '%s\r\n' "$GROWN_SAYS" ;;
+		"df -k "*identity-rolled-back.tar.partial*) printf '%s\r\n' "$SPACE_SAYS" ;;
+		*"journalctl -b -u keycloak-db.service"*) printf '%s\r\n' "$CAUSE_SAYS" ;;
 		*rasputin-identity-rollback.sh*) printf '%s\r\n' "$GATE_SAYS" ;;
 		*identity_copy_make*) return "$COPY_RC" ;;
 		*"ls -ln /var/lib/rasputin/identity-preupdate.tar"*) printf '%s\r\n' "$COPYCHK_SAYS" ;;
@@ -780,6 +783,7 @@ gate() {
 	"$@" >"$TMP/gate.out" 2>&1; RC=$?
 	OUT=$(cat "$TMP/gate.out"); SSHED=$(cat "$SSH_LOG")
 }
+SPACE_SAYS="" CAUSE_SAYS="" GROWN_SAYS=""
 GATE_SAYS=yes MARKER_SAYS=26.8.2 COPY_RC=0 COPYCHK_SAYS="-rw------- 0:0
 26.8.2" ARCH=amd64
 gate cf3_copy_boot1
@@ -824,9 +828,31 @@ check "TC-1009-18 cf3_gate_boot3: a record that is not the wanted outcome is one
 RECORD_SAYS=""
 gate cf3_gate_boot3
 check "TC-1009-18 cf3_gate_boot3: no record is one fail" "$(holds '[ "$FAILS" = 1 ] && contains "wrote no record" "$OUT"')" "$FAILS|$OUT"
+# What a failed copy-back leaves behind is printed: the space and the cause.
+SPACE_SAYS="/dev/vda5 499656 499656 0 100% /var/lib/rasputin" CAUSE_SAYS="tar: write error: No space left on device" RECORD_SAYS=failed
+gate cf3_gate_boot3
+check "cf3_gate_boot3: a failed copy-back prints the free space and the unit's own error, and keeps the journal for the secrets scan" \
+	"$(holds 'contains "boot 3 space (KiB): /dev/vda5 499656 499656 0 100%" "$OUT" && contains "boot 3 cause: tar: write error: No space left on device" "$OUT" && contains "No space left on device" "$(cat "$WORK/gate-cause.log")"')" "$OUT"
+RECORD_SAYS=restored
+gate cf3_gate_boot3
+check "cf3_gate_boot3: a restore prints the space and no cause" \
+	"$(holds '[ "$FAILS" = 0 ] && contains "boot 3 space (KiB): " "$OUT" && ! contains " cause: " "$OUT"')" "$FAILS|$OUT"
 CF3_GATE=no
 gate cf3_gate_boot3
 check "TC-1009-18 cf3_gate_boot3 when the base has no gate: nothing runs" "$(yes_if test "$RC|$OUT|$SSHED" = "0||")" "$RC|$OUT|$SSHED"
+
+# persist_grown: growpart.log's order and the filesystem's size, in one read.
+for row in "yes 58000 0" "yes 50000 0" "yes 488 1" "no 58000 1" "no 488 1"; do
+	# shellcheck disable=SC2086 # the row's words, split on purpose
+	set -- $row
+	GROWN_SAYS="$1
+$2"
+	gate persist_grown "boot 1" 50000
+	check "persist_grown: growpart.log '$1', $2 MiB, want 50000: $3 fail" "$(yes_if test "$FAILS" = "$3")" "$FAILS|$OUT"
+done
+GROWN_SAYS=""
+gate persist_grown "boot 1" 50000
+check "persist_grown: nothing read is one fail" "$(yes_if test "$FAILS" = 1)" "$FAILS|$OUT"
 
 if [ "$fails" -ne 0 ]; then
 	echo "smoke-signin-test ($SS_TEST_SHELL): $fails failed"
