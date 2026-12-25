@@ -203,6 +203,10 @@ cmd_fetch() {
 	# out and the counts are read and updated by the fetch_* functions.
 	local plan="$1" out="$2" files=0 n_debian=0 n_alpine=0 n_git=0 kind a b c d
 	[ -f "$plan" ] || fail "The fetch plan $plan is missing."
+	# Absolute from here on: fetch_git writes into it from under `git -C`, where
+	# a relative path (release.yml passes one) would mean another directory.
+	mkdir -p "$out"
+	out="$(CDPATH='' cd -- "$out" && pwd)" || fail "The output directory $2 cannot be entered."
 	mkdir -p "$out/debian"
 	while IFS=$'\t' read -r kind a b c d; do
 		[ -n "$kind" ] || continue
