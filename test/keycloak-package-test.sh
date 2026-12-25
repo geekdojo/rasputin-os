@@ -172,11 +172,11 @@ for a in aarch64 x86_64; do
 		check "TC-971-06 $a $1" "$(eq "$_g" "$2")" "got: $_g"
 		printf '%s=%s\n' "$1" "$_g" >> "$TMP/table-$a"
 	}
-	row KEYCLOAK_VERSION 26.8.2
-	row KEYCLOAK_SITE https://repo1.maven.org/maven2/org/keycloak/keycloak-quarkus-dist/26.8.2
-	row KEYCLOAK_SOURCE keycloak-quarkus-dist-26.8.2.tar.gz
-	row KEYCLOAK_ACTUAL_SOURCE_TARBALL keycloak-26.8.2.tar.gz
-	row KEYCLOAK_ACTUAL_SOURCE_SITE https://github.com/keycloak/keycloak/archive/26.8.2
+	row KEYCLOAK_VERSION 26.8.4
+	row KEYCLOAK_SITE https://repo1.maven.org/maven2/org/keycloak/keycloak-quarkus-dist/26.8.4
+	row KEYCLOAK_SOURCE keycloak-quarkus-dist-26.8.4.tar.gz
+	row KEYCLOAK_ACTUAL_SOURCE_TARBALL keycloak-26.8.4.tar.gz
+	row KEYCLOAK_ACTUAL_SOURCE_SITE https://github.com/keycloak/keycloak/archive/26.8.4
 	row KEYCLOAK_DEPENDENCIES "host-temurin-jre rasputin-api host-jq"
 	row KEYCLOAK_CPE_ID_VENDOR redhat
 	row KEYCLOAK_LICENSE_FILES LICENSE.txt
@@ -234,11 +234,11 @@ _m=$(check_hash "$TMP/h-extra"); _rc=$?
 check "TC-971-07 a copy with an extra line fails" "$(eq "$_rc" 1)"
 check "TC-971-07 and names it" "$(eq "$_m" "keycloak.hash has a line for h2-2.3.232-sources.jar, which the package never downloads.")" "$_m"
 check "TC-971-07 the dist line is the verified sha256" \
-	"$(eq "$(awk -v n="$DIST" '$1 == "sha256" && $3 == n { print $2 }' "$HASH")" dd124787283918bc597628887168333465ee2a811a389e0003569e52be7e487f)"
+	"$(eq "$(awk -v n="$DIST" '$1 == "sha256" && $3 == n { print $2 }' "$HASH")" 2668ac3b86df262d3ee1356ab90610606d2648ef7f0cce7b718d62be52e9f9cd)"
 check "TC-971-07 the header cites the 958 transcript" \
-	"$(yes_if grep -q '^# projects/rasputin/research/identity-evidence/958/raw/signature-verification-keycloak-26\.8\.2\.txt$' "$HASH")"
+	"$(yes_if grep -q '^# projects/rasputin/research/identity-evidence/958/raw/signature-verification-keycloak-26\.8\.4\.txt$' "$HASH")"
 check "TC-971-07 and its sha256" \
-	"$(yes_if grep -q '^# (sha256 cc00f833b4b19a825be7d800bcfc9b1135a1e3fea97adfee3153a5398e74921a)\.$' "$HASH")"
+	"$(yes_if grep -q '^# (sha256 6cb58177cb0245b6395ef7da59c596d87a75b86fb2c539d7e8471268fab3eb46)\.$' "$HASH")"
 
 echo "── TC-971-08 Config.in and the defconfigs"
 CIN="$PKG/Config.in"

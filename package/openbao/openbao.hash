@@ -1,9 +1,9 @@
-# From https://github.com/openbao/openbao/releases/download/v2.7.3/checksums.txt
-# (sha256 fca9272db1ed970ad2dfd3c9246cc8a033da875aa7797ddb90254ef93d6ec22e),
+# From https://github.com/openbao/openbao/releases/download/v2.7.4/checksums.txt
+# (sha256 981220722918d0631b63947fd51ed25bba66ac003a99cb6d76b4d5ef86d3c9ef),
 # taken only after its GPG and cosign signatures verified: the procedure is in
 # openbao.mk's header, and the transcript is geekdojo-brain
-# projects/rasputin/research/openbao-evidence/rasputin-os-251/raw/signature-verification-v2.7.3.txt.
-sha256  131df9a21cf3dd2dff47107110b369c9974cbdaa482bcbc723b81b3403c68ecd  openbao_2.7.3_linux_amd64.tar.gz
-sha256  b505b07af4206fdf0e81b747fcb7e9e63f2c2b05e26ead973cce62d0ed07d0e0  openbao_2.7.3_linux_arm64.tar.gz
+# projects/rasputin/research/openbao-evidence/1024/raw/signature-verification-v2.7.4.txt.
+sha256  07da74902ea02b35acf06dd5e446e02fd8dd982f82ca06a0ae6c4e27a38d0cd4  openbao_2.7.4_linux_amd64.tar.gz
+sha256  983ce6e4c9bc431d2f8767f72286bb4989859c3526ecc30c529d2c36a7c098b8  openbao_2.7.4_linux_arm64.tar.gz
 # Locally computed from the LICENSE in both verified tarballs (identical).
 sha256  d6b1a865f1c8c697d343bd4e0ce61025f91898486a1f00d727f32e8644af77d3  LICENSE
