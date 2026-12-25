@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the secrets store's unit, openbao.service, against REAL
-# systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image)
+# systemd 258.11 as PID 1 (the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3 builds into the image)
 # and the REAL pinned bao, downloaded for this machine's architecture and
 # checked against package/openbao/openbao.hash (geekdojo/geekdojo-brain#755),
 # running the image's own main config, openbao.hcl, and self-init config,

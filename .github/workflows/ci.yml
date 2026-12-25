@@ -788,7 +788,7 @@ jobs:
   # renewal (for example after a new reservation) and keeps its old address
   # until T2, hours later (geekdojo/geekdojo-brain#1162).
   # Upstream's revert 658e5ac06f80 is in systemd 258.8 and later, so the image's
-  # 258.12 (Buildroot 2026.08.2) carries the mDNS fix itself. The DHCP fix is
+  # 258.12 (Buildroot 2026.08.3) carries the mDNS fix itself. The DHCP fix is
   # not in any 258.x: the image carries a backport of a36c078fa1fd as a
   # Buildroot global patch, keyed to systemd 258.12. A
   # defconfig that drops BR2_GLOBAL_PATCH_DIR, a patch that stops applying, or a

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the image's core-dump policy, against REAL systemd 258.11
-# -- the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image -- and the real
+# -- the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3 builds into the image -- and the real
 # drop-ins and units from the rootfs overlay.
 #
 # WHY THIS EXISTS. The policy is entirely configuration: which unit may write a

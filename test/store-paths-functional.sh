@@ -1,6 +1,6 @@
 #!/bin/sh
 # Functional test for the secrets store's persistent paths, against REAL
-# systemd-tmpfiles 258.11, the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.2 builds into the image,
+# systemd-tmpfiles 258.11, the nearest Fedora 43 build to the 258.12 that Buildroot 2026.08.3 builds into the image,
 # and the real at-rest audit, both run as root over the files the overlay ships.
 # geekdojo/geekdojo-brain#754.
 #

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Functional test for the controlplane fallback address, against REAL
 # systemd-networkd 258.11 -- the nearest Fedora 43 build to the 258.12 that
-# Buildroot 2026.08.2 builds into the image -- and the real units from the rootfs overlay.
+# Buildroot 2026.08.3 builds into the image -- and the real units from the rootfs overlay.
 #
 # Why this exists next to fallback-address-test.sh. That suite pins the
 # script's decisions with stubs. It cannot show what #427 was about: what

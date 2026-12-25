@@ -527,7 +527,7 @@ fi
 #     clock_apply_epoch() resets the clock back to /usr/lib/clock-epoch once it
 #     is more than clock-valid-range-usec-max ahead, and that defaults to 15
 #     years (systemd meson_options.txt, the same at v256.17, v258.7 and v258.12;
-#     neither Buildroot 2025.02.17 nor 2026.08.2 overrides it). Above 15 years
+#     neither Buildroot 2025.02.17 nor 2026.08.3 overrides it). Above 15 years
 #     systemd has already pulled the clock back to the build date, so a
 #     ceiling there would never fire.
 #   - It has to be over the longest plausible life of a node still running ONE
