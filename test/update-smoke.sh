@@ -20,8 +20,15 @@
 # image with its real old RAUC and backend, and the real signed bundle.
 #
 # THE STEPS
+#   0. Provision the old image on a disk of DISK_BYTES, the smallest a control
+#      plane supports, as a flash onto a board's medium does: its first boot
+#      runs firstboot, and rasputin-growpart grows the persistent partition into
+#      the rest of the disk and reboots, which ends this boot's QEMU. The image
+#      alone leaves that partition at 512 MiB, where no board runs, and where
+#      the api refuses an update for want of free space before it installs.
 #   1. Boot the old image (slot A), seeded as a controlplane with a throwaway
-#      SSH key; wait for dropbear and for systemd to finish starting.
+#      SSH key; wait for dropbear and for systemd to finish starting, and assert
+#      that the persistent partition grew.
 #   2. `rauc install` the bundle from a second disk; power off.
 #   3. Boot what the device would boot next:
 #        arm64  the harness plays the Pi firmware: it reads the selector FAT's
@@ -272,6 +279,8 @@ KC_PIN="$(mk_var "$HERE/../package/keycloak/keycloak.mk" KEYCLOAK_VERSION)" \
 
 SSH_PORT=12222
 HTTPS_PORT=18443   # the hostfwd to the api's :443
+DISK_BYTES=64000000000 # 64 GB: the smallest control plane medium supported (geekdojo-brain design/storage.md section 5); the file is sparse
+GROWN_MIB=50000    # what the grown persistent filesystem must reach on DISK_BYTES: the slots and boot partitions take under 3 GiB
 BUDGET=1800        # hard bound on one QEMU run (a whole boot + install session)
 SSH_TRIES=150      # 2s apart: 300s for dropbear to answer after QEMU starts
 GONE_TRIES=90      # 2s apart: 180s for the guest to power off
@@ -385,6 +394,23 @@ qemu_gone() { [ -z "$QPID" ] || ! kill -0 "$QPID" 2>/dev/null; }
 # qemu_alive — identity_realm_wait's ALIVE: non-zero once QEMU is gone, which
 # ends the wait.
 qemu_alive() { ! qemu_gone; }
+
+# boot_grow — the provisioning boot, on a disk larger than the image: it ends
+# when growpart's reboot ends QEMU (-no-reboot, status 0); 124 is `timeout`
+# reaching BUDGET. Boot 1 asserts from growpart.log that the partition grew
+# (persist_grown), which also tells growpart's reboot from any other exit.
+boot_grow() {
+	LOG="$WORK/console-0.log"
+	: > "$LOG"
+	(qemu_exec "$ARCH" "$DISK" "$BUDGET" "$LOG" \
+		"hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,hostfwd=tcp:127.0.0.1:${HTTPS_PORT}-:443" -no-reboot) &
+	QPID=$!
+	wait "$QPID"; _st=$?
+	QPID=""
+	[ "$_st" = 0 ] && return 0
+	echo "----- console-0 (QEMU ended with status $_st, not on the guest's reboot) -----"; tail -80 "$LOG"
+	return 1
+}
 
 # boot N — start QEMU on the disk for boot number N (console-N.log), then wait
 # for SSH and for systemd to finish starting. Status 1 if the guest never
@@ -604,6 +630,8 @@ prov_new_items() { printf '%s\n' "$2" | sed 1d | while IFS= read -r l; do printf
 # ------------------------------------------------------------------ setup ----
 echo "== setup"
 cp "$OLD_IMG" "$DISK" || die "cannot copy $OLD_IMG"
+[ "$(wc -c < "$DISK")" -lt "$DISK_BYTES" ] || die "$OLD_IMG is not smaller than the $DISK_BYTES-byte disk"
+truncate -s "$DISK_BYTES" "$DISK" || die "cannot size $DISK to $DISK_BYTES bytes"
 ssh-keygen -q -t ed25519 -N '' -C update-smoke -f "$KEY" || die "ssh-keygen failed"
 SEED_OFF="$(seed_offset "$DISK")"
 [ -n "$SEED_OFF" ] || die "no seed partition in $OLD_IMG"
@@ -616,7 +644,7 @@ SEED_OFF="$(seed_offset "$DISK")"
 mtools mcopy -o -i "$DISK@@$SEED_OFF" "$WORK/seed.env" ::rasputin-seed.env || die "cannot write the seed"
 
 # The bundle rides in on its own FAT disk, mounted by label in the guest: no
-# copy over SSH, and no claim on the 512 MiB persistent partition.
+# copy over SSH, and no claim on the persistent partition.
 BKB=$(( $(wc -c < "$BUNDLE") / 1024 + 65536 ))
 mkfs.vfat -C -n SMOKEBUNDLE "$WORK/bundle.vfat" "$BKB" >/dev/null || die "mkfs.vfat failed"
 mtools mcopy -i "$WORK/bundle.vfat" "$BUNDLE" ::update.raucb || die "cannot stage the bundle"
@@ -636,16 +664,21 @@ if [ "$ARCH" = arm64 ]; then
 	A_BOOT_BEFORE="$(part_hash "$DISK" 2)"
 fi
 
-# ------------------------------------------------------- 1: old image, slot A --
-echo "== boot 1: the old image"
+# --------------------------------------- 0: old image, provisioned and grown --
+echo "== boot 0: the old image's first boot, on a $DISK_BYTES-byte disk"
 if [ "$ARCH" = arm64 ]; then
 	expect "fresh image: normal boot uses partition 2" 2 "$(autoboot_part all)"
 	arm64_load_slot 2
 fi
+boot_grow || die "the old image's first boot did not end in growpart's reboot"
+
+# ------------------------------------------------------- 1: old image, slot A --
+echo "== boot 1: the old image"
 boot 1 || die "the old image did not come up"
 OLD_VERSION="$(ssh_guest 'cat /etc/rasputin/image-version' 2>/dev/null)"
 echo "old image version: $OLD_VERSION"
 expect "boot 1: running slot" A "$(cmdline_slot)"
+persist_grown "boot 1" "$GROWN_MIB"
 
 echo "== install"
 if SSH_CALL_TIMEOUT=1500 ssh_guest 'mkdir -p /run/smoke-bundle && mount -o ro /dev/disk/by-label/SMOKEBUNDLE /run/smoke-bundle && rauc install /run/smoke-bundle/update.raucb' \
@@ -690,6 +723,7 @@ ssh_guest 'systemctl stop rasputin-api.service; systemctl stop openbao.service 2
 # stopped: written when the base ships the gate, so boot 3's fallback has a
 # copy to put back (test/lib/update-cf3.sh).
 cf3_copy_boot1 || die "$CF3_WHY"
+cf3_space "boot 1"
 BASE_STATE="$(ssh_guest 'k=nokey; { [ -e /var/lib/rasputin/openbao-seal/seal-key ] || [ -L /var/lib/rasputin/openbao-seal/seal-key ]; } && k=key
 d=/var/lib/rasputin/openbao
 if [ ! -e "$d" ]; then s=nodata; elif e=$(ls -A -- "$d" 2>/dev/null); then if [ -n "$e" ]; then s=data; else s=nodata; fi; else s=unreadable; fi
@@ -1247,6 +1281,7 @@ if boot 3; then
 	# its record is what the base's, the update's and the copy's versions
 	# say it must be; restored leaves the set-aside copy and the base's marker.
 	cf3_gate_boot3 || die "$CF3_WHY"
+	cf3_boot3_record
 	# The CF-3 operator signs in on the old slot after mark-bad and GRUB's
 	# fallback (#1152). api_https_wait fails the run itself.
 	cf3_signin_again 3
@@ -1293,7 +1328,7 @@ console_scan() {
 # create-account, even when a later step failed), its needles are scanned for.
 needles_scan
 
-echo "== consoles: $WORK/console-{1,2,3}.log"
+echo "== consoles: $WORK/console-{0,1,2,3}.log"
 if [ "$FAILS" -gt 0 ]; then
 	echo "update-smoke ($ARCH, from $OLD_VERSION): $FAILS assertion(s) failed"
 	exit 1
