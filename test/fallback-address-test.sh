@@ -71,11 +71,21 @@ STUB
 	cat > "$WORK/ip" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$IP_CALLS"
+[ "${FAKE_IP_FAIL:-0}" = 1 ] && { echo "ip stub: failing as asked" >&2; exit 1; }
 case "$*" in
 	"-4 -o addr show dev "*)
 		dev=$6
-		grep "^$dev " "$FAKE_ADDRS" | while read -r d a; do
-			printf '2: %s    inet %s scope global %s\\       valid_lft forever preferred_lft forever\n' "$d" "$a" "$d"
+		# FAKE_LL_GONE_AFTER=N: networkd drops the 169.254 address on the Nth query.
+		if [ -n "${FAKE_LL_GONE_AFTER:-}" ]; then
+			n=$(( $(cat "$FAKE_ADDRS.queries" 2>/dev/null || echo 0) + 1 ))
+			echo "$n" > "$FAKE_ADDRS.queries"
+			if [ "$n" -ge "$FAKE_LL_GONE_AFTER" ]; then
+				grep -v ' 169\.254\.' "$FAKE_ADDRS" > "$FAKE_ADDRS.tmp"; mv "$FAKE_ADDRS.tmp" "$FAKE_ADDRS"
+			fi
+		fi
+		# A third field is the kernel's flags word (dynamic, permanent).
+		grep "^$dev " "$FAKE_ADDRS" | while read -r d a f; do
+			printf '2: %s    inet %s scope global %s%s\\       valid_lft forever preferred_lft forever\n' "$d" "$a" "${f:+$f }" "$d"
 		done ;;
 	"addr del "*)
 		a=$3; dev=$5
@@ -88,9 +98,20 @@ STUB
 #!/bin/sh
 printf '%s\n' "$*" >> "$SYSTEMCTL_CALLS"
 STUB
+	# busctl: records every call, and fails (with an error on stderr, as busctl
+	# prints one) every call whose arguments match the pattern BUSCTL_FAIL.
+	cat > "$WORK/busctl" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$BUSCTL_CALLS"
+case "$*" in
+	${BUSCTL_FAIL:-""}) echo "Call failed: Could not activate remote peer 'org.freedesktop.network1'." >&2; exit 1 ;;
+esac
+exit 0
+STUB
 	printf '#!/bin/sh\nexit 0\n' > "$WORK/flock"
-	chmod +x "$WORK/networkctl" "$WORK/ip" "$WORK/systemctl" "$WORK/flock"
-	: > "$CALLS"; : > "$SYSTEMCTL_CALLS"; : > "$IP_CALLS"
+	chmod +x "$WORK/networkctl" "$WORK/ip" "$WORK/systemctl" "$WORK/flock" "$WORK/busctl"
+	BUSCTL_CALLS="$WORK/busctl.calls"
+	: > "$CALLS"; : > "$SYSTEMCTL_CALLS"; : > "$IP_CALLS"; : > "$BUSCTL_CALLS"
 	: > "$NODE_ENV"
 }
 teardown() { rm -rf "$WORK"; }
@@ -105,6 +126,7 @@ lease() {
 
 run() {
 	NETWORKCTL_CALLS="$CALLS" SYSTEMCTL_CALLS="$SYSTEMCTL_CALLS" IP_CALLS="$IP_CALLS" \
+	BUSCTL_CALLS="$BUSCTL_CALLS" RASPUTIN_FALLBACK_BUSCTL="$WORK/busctl" \
 	FAKE_DROPIN="$DROPIN" FAKE_ADDRS="$ADDRS" FAKE_LINK="$FAKE_LINK" \
 	RASPUTIN_FALLBACK_SYSCLASS="$SYS" \
 	RASPUTIN_FALLBACK_LEASE_DIR="$LEASES" \
@@ -329,9 +351,222 @@ check "release is ordered after the apply" \
 	"$(grep -q '^After=.*rasputin-fallback-address\.service' "$RS" && echo 0 || echo 1)"
 check "path unit enabled in post-build.sh" \
 	"$(grep -q 'multi-user.target.wants/rasputin-fallback-address-release\.path' "$ROOT/board/rasputin/common/post-build.sh" && echo 0 || echo 1)"
-# Standing rule: state changes follow checkable facts, never a timer.
-check "no sleep or timeout in the script" \
-	"$(grep -Eq '(^|[^a-z_])(sleep|timeout)[[:space:]]' "$SCRIPT" && echo 1 || echo 0)"
+# Standing rule: state changes follow checkable facts, never a timer. The one
+# approved departure is EX-2 (EXCEPTIONS.md): wait_settled's once-a-second
+# sample under its bound. Any other sleep or timeout fails this.
+check "no timeout in the script, and the only sleep is wait_settled's (EX-2)" \
+	"$(n=$(grep -Ec '(^|[^a-z_])(sleep|timeout)[[:space:]]' "$SCRIPT")
+	   w=$(sed -n '/^wait_settled() {$/,/^}$/p' "$SCRIPT" | grep -Ec '(^|[^a-z_])sleep 1$')
+	   [ "$n" = 1 ] && [ "$w" = 1 ] && echo 0 || echo 1)"
+# shellcheck disable=SC2016 # the backticks are literal markdown
+check "EXCEPTIONS.md carries EX-2 for wait-settled" \
+	"$(grep -q '^| EX-2 | ARCH-FACTS | .*rasputin-fallback-address\.sh`, mode `wait-settled`' "$ROOT/EXCEPTIONS.md" && echo 0 || echo 1)"
+
+
+# --- 17. the mDNS hold (geekdojo/geekdojo-brain#1137) ---------------------
+# The world: networkd's lease file, and the addresses the fake ip reports, one
+# "dev address [flags]" line each in $ADDRS.
+put_addr() { printf '%s\n' "$*" >> "$ADDRS"; }
+settled_rc() { run settled >/dev/null; echo $?; }
+NO='call org.freedesktop.network1 /org/freedesktop/network1 org.freedesktop.network1.Manager SetLinkMulticastDNS is'
+
+echo "17. settled: a lease, and no boot-time address on any wired link"
+# TC-1137-01: no lease file -> not settled.
+setup end0 1 2 no
+put_addr end0 192.168.1.223/24 dynamic
+check "TC-1137-01 no lease: exits 1" "$([ "$(settled_rc)" = 1 ] && echo 0 || echo 1)"
+teardown
+# TC-1137-02: the 169.254 address beside the lease -> not settled.
+setup end0 1 2 yes
+put_addr end0 192.168.1.223/24 dynamic; put_addr end0 169.254.167.4/16
+check "TC-1137-02 link-local beside the lease: exits 1" "$([ "$(settled_rc)" = 1 ] && echo 0 || echo 1)"
+teardown
+# TC-1137-03: the fallback address beside the lease, default and node.env override.
+setup end0 1 2 yes
+put_addr end0 192.168.1.223/24 dynamic; put_addr end0 192.168.1.2/24
+check "TC-1137-03 default fallback beside the lease: exits 1" "$([ "$(settled_rc)" = 1 ] && echo 0 || echo 1)"
+teardown
+setup end0 1 2 yes
+printf 'RASPUTIN_FALLBACK_ADDRESS=10.9.9.2/24\n' > "$NODE_ENV"
+put_addr end0 192.168.1.223/24 dynamic; put_addr end0 10.9.9.2/24
+check "TC-1137-03 node.env fallback beside the lease: exits 1" "$([ "$(settled_rc)" = 1 ] && echo 0 || echo 1)"
+teardown
+# TC-1137-04: the lease alone is settled, dynamic or permanent (an infinite lease).
+setup end0 1 2 yes
+put_addr end0 192.168.1.223/24 dynamic
+check "TC-1137-04 the lease alone (dynamic): exits 0" "$([ "$(settled_rc)" = 0 ] && echo 0 || echo 1)"
+teardown
+setup end0 1 2 yes
+put_addr end0 192.168.1.223/24 permanent
+check "TC-1137-04 the lease alone (permanent, infinite lease): exits 0" "$([ "$(settled_rc)" = 0 ] && echo 0 || echo 1)"
+teardown
+# TC-1137-05: a second wired link holding 169.254 -> not settled.
+setup en0 1 2 yes
+mkdir -p "$SYS/en1"; echo 1 > "$SYS/en1/carrier"; echo 3 > "$SYS/en1/ifindex"
+put_addr en0 192.168.1.223/24 dynamic; put_addr en1 169.254.9.9/16
+check "TC-1137-05 second link holds link-local: exits 1" "$([ "$(settled_rc)" = 1 ] && echo 0 || echo 1)"
+teardown
+# TC-1137-06: ip fails, or sysfs cannot be read -> not settled, no crash.
+setup end0 1 2 yes
+put_addr end0 192.168.1.223/24 dynamic
+out=$(FAKE_IP_FAIL=1 run settled); r=$?
+check "TC-1137-06 ip fails: exits 1" "$([ $r = 1 ] && echo 0 || echo 1)" "rc=$r $out"
+chmod 000 "$SYS"
+if [ -r "$SYS" ]; then
+	# root reads a mode-000 directory anyway; a sysfs that is not there is the
+	# same unreadable world to the script.
+	chmod 755 "$SYS"; mv "$SYS" "$SYS.gone"
+fi
+out=$(run settled); r=$?
+check "TC-1137-06 sysfs unreadable: exits 1" "$([ $r = 1 ] && echo 0 || echo 1)" "rc=$r $out"
+chmod 755 "$SYS" 2>/dev/null
+teardown
+
+echo "18. wait-settled: the fact, or the bound (EX-2)"
+# TC-1137-07: the 169.254 address goes on the 3rd sample.
+setup end0 1 2 yes
+put_addr end0 192.168.1.223/24 dynamic; put_addr end0 169.254.167.4/16
+out=$(FAKE_LL_GONE_AFTER=3 RASPUTIN_FALLBACK_SETTLE_DEADLINE=30 run wait-settled); r=$?
+check "TC-1137-07 returns 0" "$r" "$out"
+check "TC-1137-07 logs one settled line, waited 2 s (third sample), before the deadline" \
+	"$([ "$(printf '%s\n' "$out" | grep -c 'address settled')" = 1 ] \
+	   && printf '%s\n' "$out" | grep -qx 'rasputin-fallback-address: address settled link=end0 addresses=192.168.1.223/24 waited_s=2' \
+	   && echo 0 || echo 1)" "$out"
+check "TC-1137-07 logs no bound warning" "$(printf '%s\n' "$out" | grep -q '^<4>' && echo 1 || echo 0)" "$out"
+teardown
+# TC-1137-08: deadline 2, no lease, .2 and 169.254 held.
+setup end0 1 2 no
+put_addr end0 192.168.1.2/24; put_addr end0 169.254.167.4/16
+t0=$(date +%s)
+out=$(RASPUTIN_FALLBACK_SETTLE_DEADLINE=2 run wait-settled); r=$?
+t1=$(date +%s)
+check "TC-1137-08 returns 0" "$r" "$out"
+check "TC-1137-08 logs the <4> bound warning naming the link, both addresses and lease=no" \
+	"$(printf '%s\n' "$out" | grep -qx '<4>rasputin-fallback-address: no DHCPv4 lease without boot-time addresses after 2s - restoring mDNS on the addresses held link=end0 addresses=192.168.1.2/24,169.254.167.4/16 lease=no' && echo 0 || echo 1)" "$out"
+check "TC-1137-08 gave up after about 2 s (samples at 0, 1 and 2 s)" "$([ $((t1 - t0)) -ge 2 ] && [ $((t1 - t0)) -le 4 ] && echo 0 || echo 1)" "$((t1 - t0))s"
+teardown
+
+echo "19. mdns-hold and mdns-restore: networkd's runtime per-link setting"
+# TC-1137-09: one call per wired link, to networkd, ifindex from sysfs.
+setup en0 1 2 no
+for l in en1:3 docker0:4 lo:1; do mkdir -p "$SYS/${l%%:*}"; echo "${l#*:}" > "$SYS/${l%%:*}/ifindex"; done
+out=$(run mdns-hold); r=$?
+check "TC-1137-09 exits 0" "$r" "$out"
+check "TC-1137-09 exactly one no call each for en0 (2) and en1 (3), nothing else" \
+	"$([ "$(cat "$BUSCTL_CALLS")" = "$(printf '%s 2 no\n%s 3 no' "$NO" "$NO")" ] && echo 0 || echo 1)" "$(cat "$BUSCTL_CALLS")"
+check "TC-1137-09 nothing to resolve1" "$(grep -q resolve1 "$BUSCTL_CALLS" && echo 1 || echo 0)"
+teardown
+# TC-1137-10: the call fails -> <4>, exit 0, no further calls, nothing recorded held.
+setup end0 1 2 no
+out=$(BUSCTL_FAIL='*' run mdns-hold); r=$?
+check "TC-1137-10 exits 0" "$r" "$out"
+check "TC-1137-10 <4> warning names the link and busctl's error" \
+	"$(printf '%s\n' "$out" | grep '^<4>' | grep 'link=end0' | grep -q 'Could not activate remote peer' && echo 0 || echo 1)" "$out"
+check "TC-1137-10 one call, no further calls" "$([ "$(grep -c . "$BUSCTL_CALLS")" = 1 ] && echo 0 || echo 1)" "$(cat "$BUSCTL_CALLS")"
+teardown
+# A failure part-way gives back the links already held, so mDNS is on everywhere.
+setup en0 1 2 no
+mkdir -p "$SYS/en1"; echo 3 > "$SYS/en1/ifindex"
+out=$(BUSCTL_FAIL='* is 3 no' run mdns-hold); r=$?
+check "a hold failing on the second link restores the first" \
+	"$([ $r = 0 ] && [ "$(cat "$BUSCTL_CALLS")" = "$(printf '%s 2 no\n%s 3 no\n%s 2 yes' "$NO" "$NO" "$NO")" ] && echo 0 || echo 1)" "$(cat "$BUSCTL_CALLS") $out"
+out=$(run hold-wait); r=$?
+check "...and hold-wait then has nothing to wait for or restore" \
+	"$([ $r = 0 ] && [ "$(grep -c yes "$BUSCTL_CALLS")" = 1 ] && [ ! -s "$IP_CALLS" ] && echo 0 || echo 1)" "$out"
+teardown
+# TC-1137-11: restore once per link held, after the settled exit and after the bound.
+for world in settle bound; do
+	setup en0 1 2 no
+	mkdir -p "$SYS/en1"; echo 3 > "$SYS/en1/ifindex"
+	if [ "$world" = settle ]; then
+		lease 2; put_addr en0 192.168.1.223/24 dynamic; put_addr en0 169.254.167.4/16
+		env="FAKE_LL_GONE_AFTER=3 RASPUTIN_FALLBACK_SETTLE_DEADLINE=30"
+	else
+		put_addr en0 192.168.1.2/24; put_addr en0 169.254.167.4/16
+		env="RASPUTIN_FALLBACK_SETTLE_DEADLINE=2"
+	fi
+	run mdns-hold >/dev/null
+	out=$(eval "$env run hold-wait"); r=$?
+	run mdns-restore >/dev/null; r2=$?   # ExecStopPost, after hold-wait's own restore
+	check "TC-1137-11 ($world) hold-wait and the ExecStopPost restore exit 0" "$([ $r = 0 ] && [ $r2 = 0 ] && echo 0 || echo 1)" "$out"
+	check "TC-1137-11 ($world) one yes per link held, after the no calls" \
+		"$([ "$(cat "$BUSCTL_CALLS")" = "$(printf '%s 2 no\n%s 3 no\n%s 2 yes\n%s 3 yes' "$NO" "$NO" "$NO" "$NO")" ] && echo 0 || echo 1)" "$(cat "$BUSCTL_CALLS")"
+	check "TC-1137-11 ($world) never RevertLinkDNS" "$(grep -q RevertLinkDNS "$BUSCTL_CALLS" && echo 1 || echo 0)"
+	teardown
+done
+# TC-1137-12: a failed restore is loud and leaves the link for the next try.
+setup end0 1 2 no
+run mdns-hold >/dev/null
+out=$(BUSCTL_FAIL='* yes' run mdns-restore); r=$?
+check "TC-1137-12 exits non-zero" "$([ $r -ne 0 ] && echo 0 || echo 1)" "$out"
+check "TC-1137-12 <3> line names the link and says how long mDNS stays off" \
+	"$(printf '%s\n' "$out" | grep '^<3>' | grep 'link=end0' | grep -q 'mDNS stays off on end0 until systemd-networkd restarts or the box reboots' && echo 0 || echo 1)" "$out"
+out=$(run mdns-restore); r=$?
+check "TC-1137-12 the next restore (ExecStopPost) tries the link again and succeeds" \
+	"$([ $r = 0 ] && [ "$(tail -n 1 "$BUSCTL_CALLS")" = "$NO 2 yes" ] && echo 0 || echo 1)" "$out"
+teardown
+# TC-1137-29: a hold that turned nothing off hands nothing on (F-1137-09).
+setup end0 1 2 no
+put_addr end0 192.168.1.2/24; put_addr end0 169.254.167.4/16
+BUSCTL_FAIL='*' run mdns-hold >/dev/null
+t0=$(date +%s)
+out1=$(BUSCTL_FAIL='*' RASPUTIN_FALLBACK_SETTLE_DEADLINE=30 run hold-wait); r1=$?
+t1=$(date +%s)
+out2=$(BUSCTL_FAIL='*' run mdns-restore); r2=$?
+check "TC-1137-29 hold-wait exits 0 without sampling the address" \
+	"$([ $r1 = 0 ] && [ ! -s "$IP_CALLS" ] && [ $((t1 - t0)) -le 1 ] && echo 0 || echo 1)" "rc=$r1 $((t1 - t0))s $(cat "$IP_CALLS")"
+check "TC-1137-29 the ExecStopPost restore exits 0 and calls nothing" \
+	"$([ $r2 = 0 ] && [ "$(grep -c . "$BUSCTL_CALLS")" = 1 ] && echo 0 || echo 1)" "$(cat "$BUSCTL_CALLS")"
+check "TC-1137-29 no <3> line and no claim that mDNS is off" \
+	"$(printf '%s\n%s\n' "$out1" "$out2" | grep -Eq '^<3>|stays off' && echo 1 || echo 0)" "$out1 $out2"
+teardown
+
+# TC-1137-13: the hold unit's wiring, and start-up otherwise unchanged.
+echo "20. rasputin-mdns-hold.service wiring"
+# shellcheck source=test/lib/unit-directives.sh
+. "$ROOT/test/lib/unit-directives.sh"
+U="$ROOT/board/rasputin/common/rootfs-overlay/etc/systemd/system"
+HD=$(directives "$U/rasputin-mdns-hold.service")
+S=/usr/lib/rasputin/netfallback/rasputin-fallback-address.sh
+for want in "Unit|ConditionPathExists=/var/lib/rasputin/role.controlplane" \
+	"Unit|RequiresMountsFor=/var/lib/rasputin" \
+	"Unit|After=systemd-networkd.service rasputin-firstboot.service" \
+	"Unit|Before=rasputin-hostname.service" \
+	"Service|Type=exec" \
+	"Service|ExecStartPre=-$S mdns-hold" \
+	"Service|ExecStart=$S hold-wait" \
+	"Service|ExecStopPost=$S mdns-restore" \
+	"Install|WantedBy=multi-user.target"; do
+	check "TC-1137-13 $want" "$(printf '%s\n' "$HD" | grep -qxF "$want" && echo 0 || echo 1)" "$HD"
+done
+check "TC-1137-13 RuntimeMaxSec= is set" "$([ -n "$(values "$HD" Service RuntimeMaxSec)" ] && echo 0 || echo 1)"
+check "TC-1137-13 no ordering on the api or the agent" \
+	"$(printf '%s\n' "$HD" | grep -E '^Unit\|(Before|After)=' | grep -Eq 'rasputin-(api|agent)\.service' && echo 1 || echo 0)" "$HD"
+deps=""
+for f in "$U"/*.service "$U"/*.target "$U"/*.path "$U"/*.timer "$U"/*.socket "$U"/*.d/*.conf; do
+	[ -f "$f" ] || continue
+	directives "$f" | grep -Eq '^Unit\|(Requires|Wants|After|BindsTo|Requisite)=.*rasputin-mdns-hold\.service' && deps="$deps $f"
+done
+check "TC-1137-13 no unit requires, wants or orders after the hold" "$([ -z "$deps" ] && echo 0 || echo 1)" "$deps"
+check "TC-1137-13 post-build.sh links it into multi-user.target.wants" \
+	"$(grep -q 'multi-user.target.wants/rasputin-mdns-hold\.service' "$ROOT/board/rasputin/common/post-build.sh" && echo 0 || echo 1)"
+for u in rasputin-hostname rasputin-api rasputin-agent; do
+	check "TC-1137-13 $u.service does not name the hold" \
+		"$(grep -q 'rasputin-mdns-hold' "$U/$u.service" && echo 1 || echo 0)"
+done
+# Start-up unchanged: the three units' ordering lines match origin/main's, where
+# that ref is fetched (a local checkout; CI's shallow clone has no origin/main,
+# and the check above covers it there).
+if git -C "$ROOT" rev-parse -q --verify origin/main >/dev/null 2>&1; then
+	for u in rasputin-hostname rasputin-api rasputin-agent; do
+		rel="board/rasputin/common/rootfs-overlay/etc/systemd/system/$u.service"
+		ord() { grep -E '^(After|Before|Requires|Wants|BindsTo|Requisite|PartOf)='; }
+		check "TC-1137-13 $u.service ordering lines unchanged from origin/main" \
+			"$([ "$(git -C "$ROOT" show "origin/main:$rel" | ord)" = "$(ord < "$ROOT/$rel")" ] && echo 0 || echo 1)"
+	done
+else
+	echo "  note TC-1137-13 origin/main not fetched here: ordering-line diff not run"
+fi
 
 echo
 if [ "$fails" -ne 0 ]; then echo "FAILED: $fails check(s)"; exit 1; fi

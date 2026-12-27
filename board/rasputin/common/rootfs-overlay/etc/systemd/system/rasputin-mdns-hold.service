@@ -1,0 +1,48 @@
+[Unit]
+Description=Hold the controlplane's mDNS off until its boot-time addresses are gone
+# While DHCP is slow, a controlplane holds a 169.254.x link-local address and,
+# once rasputin-fallback-address.service has run, 192.168.1.2 as well. resolved
+# announces the cluster name on every address a link holds, and sends no
+# goodbye when one goes, so a client that resolved <cluster>.local in that
+# window kept dialling a dead address: tailscaled caches a 169.254.x answer for
+# 10 minutes and keeps it while its refreshes fail (geekdojo/geekdojo-brain#1137).
+#
+# So mDNS is turned off on every wired link, through networkd's runtime
+# per-link setting, before the cluster hostname is set, and turned back on once
+# a DHCPv4 lease is held and no wired link holds 169.254/16 or the fallback
+# address. resolved then announces the name only on the addresses held then.
+# With no DHCP server at all it is turned back on after
+# RASPUTIN_FALLBACK_SETTLE_DEADLINE (90 s by default; EX-2 in EXCEPTIONS.md),
+# and the name answers on the addresses held, as before. The modes are in
+# usr/lib/rasputin/netfallback/rasputin-fallback-address.sh.
+#
+# Ordering. After networkd, which takes the calls. Before rasputin-hostname, so
+# the cluster name is never announced before the hold. Type=exec ends this
+# unit's start job once the wait has been started, so rasputin-hostname waits
+# only for ExecStartPre's calls, never for the wait itself, and nothing else is
+# ordered on this unit: the api, the agent, mark-good and the rest start as
+# they did before it existed. After firstboot, and RequiresMountsFor, for the
+# role gate on the persistent partition (see rasputin-fallback-address.service
+# for why the mount is required rather than inherited).
+#
+# Every failure leaves mDNS on. ExecStartPre's - prefix and the script's own
+# exit 0 mean a hold that cannot be set lets the unit carry on, and hold-wait
+# then returns at once. ExecStopPost turns mDNS back on whatever ends the unit
+# (a kill, RuntimeMaxSec, or a failed first restore). networkd drops the
+# setting when it restarts.
+ConditionPathExists=/var/lib/rasputin/role.controlplane
+RequiresMountsFor=/var/lib/rasputin
+After=systemd-networkd.service rasputin-firstboot.service
+Before=rasputin-hostname.service
+
+[Service]
+Type=exec
+ExecStartPre=-/usr/lib/rasputin/netfallback/rasputin-fallback-address.sh mdns-hold
+ExecStart=/usr/lib/rasputin/netfallback/rasputin-fallback-address.sh hold-wait
+ExecStopPost=/usr/lib/rasputin/netfallback/rasputin-fallback-address.sh mdns-restore
+# The settle deadline plus 30 s: a wait that outlives its own bound is stuck,
+# and ExecStopPost then turns mDNS back on.
+RuntimeMaxSec=120
+
+[Install]
+WantedBy=multi-user.target
