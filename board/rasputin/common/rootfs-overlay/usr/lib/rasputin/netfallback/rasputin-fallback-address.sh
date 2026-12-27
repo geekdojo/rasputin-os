@@ -137,6 +137,15 @@ lease_held() {
 	return 1
 }
 
+# The leased addresses, one per line: ADDRESS= in each of networkd's lease
+# files, the same files (and the same dot-file skip) as lease_held.
+lease_addresses() {
+	for f in "$LEASE_DIR"/*; do
+		[ -r "$f" ] && sed -n 's/^ADDRESS=//p' "$f"
+	done
+	return 0
+}
+
 # apply and release must not interleave: a release that deletes the drop-in
 # while an apply is halfway through writing it would leave networkd's view and
 # the kernel's out of step. systemd already orders the release unit after the
@@ -193,8 +202,12 @@ link_addresses() {
 # infinite lease is reported permanent) nor to every address being dynamic (a
 # second NIC may hold its own). An ip or sysfs failure, or no wired link at all,
 # is not settled: the bound in wait-settled decides then. Needs FALLBACK_ADDRESS.
+# The fallback address is not residue when it is the lease itself (a DHCP pool
+# that hands out 192.168.1.2): an address equal to a lease file's ADDRESS= is
+# skipped.
 settled() {
 	lease_held || return 1
+	_st_leases=$(lease_addresses)
 	_st_links=$(wired_links)
 	[ -n "$_st_links" ] || return 1
 	_st_all=""
@@ -207,7 +220,16 @@ $_st_links
 EOF
 	while read -r _st_a; do
 		case "$_st_a" in 169.254.*) return 1 ;; esac
-		[ -n "$FALLBACK_ADDRESS" ] && [ "${_st_a%%/*}" = "${FALLBACK_ADDRESS%%/*}" ] && return 1
+		if [ -n "$FALLBACK_ADDRESS" ] && [ "${_st_a%%/*}" = "${FALLBACK_ADDRESS%%/*}" ]; then
+			case "
+$_st_leases
+" in
+			*"
+${_st_a%%/*}
+"*) ;;
+			*) return 1 ;;
+			esac
+		fi
 	done <<EOF
 $_st_all
 EOF

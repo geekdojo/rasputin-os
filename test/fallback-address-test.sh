@@ -391,6 +391,12 @@ printf 'RASPUTIN_FALLBACK_ADDRESS=10.9.9.2/24\n' > "$NODE_ENV"
 put_addr end0 192.168.1.223/24 dynamic; put_addr end0 10.9.9.2/24
 check "TC-1137-03 node.env fallback beside the lease: exits 1" "$([ "$(settled_rc)" = 1 ] && echo 0 || echo 1)"
 teardown
+# F-1137-14: a DHCP pool that hands out the fallback address itself. The lease
+# is 192.168.1.2, so that address is the lease, not boot-time residue.
+setup end0 1 2 no
+lease 2 192.168.1.2
+check "F-1137-14 the lease is the fallback address: exits 0" "$([ "$(settled_rc)" = 0 ] && echo 0 || echo 1)"
+teardown
 # TC-1137-04: the lease alone is settled, dynamic or permanent (an infinite lease).
 setup end0 1 2 yes
 put_addr end0 192.168.1.223/24 dynamic

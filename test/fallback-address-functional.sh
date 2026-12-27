@@ -30,8 +30,10 @@
 #                                 at .2 and/or 169.254, with the bound warning
 #   h  DHCP already serving    -> only the lease is announced; settled follows
 #                                 networkd's lease line within 5 s
-#   i  lease after the bound   -> one address at the end, announced with the
-#                                 cache-flush bit, and the only answer
+#   i  lease after the bound   -> one address at the end, the lease, and the
+#                                 only answer to a unicast query; no announcement
+#                                 is expected (resolved 258.11 sends none for a
+#                                 lease added while the name is established)
 #   j  fail-open: SIGKILL, networkd masked, RuntimeMaxSec -> mDNS ends up on
 #
 # The mDNS answers are read with a unicast query to the controlplane's own
@@ -159,8 +161,10 @@ boot() {
 			# tcpdump cannot open a link that is down, so it starts just after
 			# lan0 comes up. Nothing carries the cluster name yet: the hostname
 			# is set later, by the scenario. setsid: a plain & dies with this
-			# docker exec session.
-			setsid -f ip netns exec lan tcpdump -i lan0 -n -U -w /tmp/mdns.pcap udp port 5353 >/dev/null 2>&1
+			# docker exec session. --immediate-mode: without it libpcap hands
+			# packets over in blocks, up to a second late, so a check that
+			# reads the capture just after an answer can miss the packets.
+			setsid -f ip netns exec lan tcpdump -i lan0 -n -U --immediate-mode -w /tmp/mdns.pcap udp port 5353 >/dev/null 2>&1
 			for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/mdns.pcap ] && break; sleep 0.5; done
 			pgrep -x tcpdump >/dev/null || { echo "tcpdump is not capturing"; exit 1; }
 		fi
@@ -336,6 +340,10 @@ if boot cp; then
 		"$([ -z "$during" ] && [ "$still" = active ] && capturing && echo 0 || echo 1)" "hold=$still $during"
 	wait_for "the hold has ended" "$(hold_ended)"
 	wait_for "$NAME answers at $FALLBACK" "ip netns exec lan dig @192.168.1.2 -p 5353 $NAME A +short +time=1 +tries=1 | grep -q ."
+	# dig's answer can reach dig before tcpdump has written it: wait for the
+	# capture to hold a $NAME A record before reading the first one.
+	wait_for "a $NAME A record in the capture" \
+		"tcpdump -n -vv -r /tmp/mdns.pcap 2>/dev/null | grep -Eq 'c1137\\.local\\. [^,]*A [0-9.]+([^0-9]|\$)'"
 	first=$(a_lines '[0-9.]+' | head -n 1 | cut -d. -f1)
 	check "TC-1137-16 the first $NAME record is 15 s or more after the hold started" \
 		"$([ -n "$first" ] && [ $((first - t_hold)) -ge 14 ] && echo 0 || echo 1)" "hold=$t_hold first=$first"
@@ -371,7 +379,7 @@ else
 fi
 
 # --- i. TC-1137-18: a lease after the bound ------------------------------------
-echo "i. a lease after the bound: one address, announced with cache-flush"
+echo "i. a lease after the bound: one address, the lease, and the only answer"
 if boot cp; then
 	hold_drop_in "Environment=RASPUTIN_FALLBACK_SETTLE_DEADLINE=15"
 	start_hold
@@ -385,11 +393,9 @@ if boot cp; then
 	lease=$(lease_addr)
 	all=$(inside "ip -4 -o addr show dev $LINK" | awk '{print $4}' | tr '\n' ' ')
 	check "TC-1137-18 the link ends with exactly one address, the lease" "$([ -n "$lease" ] && [ "$all" = "$lease/24 " ] && echo 0 || echo 1)" "got: $all"
-	wait_for "$NAME announced at the lease $lease with cache-flush" \
-		"tcpdump -n -vv -r /tmp/mdns.pcap 2>/dev/null | grep -Eq 'c1137\\.local\\. \\(Cache flush\\) [^,]*A ${lease:-none}([^0-9]|\$)'"
-	check "TC-1137-18 the lease address is announced with the cache-flush bit" \
-		"$(a_lines "$lease" | grep -q 'c1137\.local\. (Cache flush)' && echo 0 || echo 1)" "$(decode | tail -10)"
-	echo "       $(a_lines "$lease" | grep 'Cache flush' | head -n 1)"
+	# No announcement of the lease is waited for or asserted: resolved 258.11
+	# adds a lease record already established, with no probe or announcement,
+	# while the name is established at another address (accepted gap F-1137-05).
 	a=$(answers "$lease")
 	check "TC-1137-18 the name then answers with the lease only" "$([ "$a" = "$lease " ] && echo 0 || echo 1)" "got: $a"
 else
