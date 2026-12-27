@@ -223,6 +223,11 @@ ln -sf /etc/systemd/system/rasputin-fallback-address.service \
 # Not role-gated. It acts only where the fallback drop-in was written.
 ln -sf /etc/systemd/system/rasputin-fallback-address-release.path \
 	"$TARGET_DIR/etc/systemd/system/multi-user.target.wants/rasputin-fallback-address-release.path"
+# ...and the mDNS hold: a controlplane announces its cluster name only once the
+# boot-time 169.254.x and fallback addresses are gone (geekdojo/geekdojo-brain
+# #1137). Condition-gated to the controlplane inside the unit.
+ln -sf /etc/systemd/system/rasputin-mdns-hold.service \
+	"$TARGET_DIR/etc/systemd/system/multi-user.target.wants/rasputin-mdns-hold.service"
 
 # Surface the node's IP at boot: this oneshot writes the real routable IP into
 # /etc/issue (-> /run/issue) once the network is up and re-renders agetty, AND

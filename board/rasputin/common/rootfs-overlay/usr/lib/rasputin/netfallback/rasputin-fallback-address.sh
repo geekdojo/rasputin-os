@@ -55,6 +55,36 @@
 #
 # A lease that is lost later does NOT bring .2 back; see the release unit for why.
 #
+# The mDNS hold (geekdojo/geekdojo-brain#1137), rasputin-mdns-hold.service.
+# While DHCP is slow the controlplane briefly holds 169.254.x and, after the
+# apply, .2. resolved announces the cluster name on every address a link holds
+# (link-scope ones included), and sends no goodbye when one goes. A client that
+# resolves the name in that window can keep the dead address: tailscaled caches
+# a 169.254.x answer for 10 minutes and keeps it while refreshes fail. So on a
+# controlplane mDNS is held off on every wired link, from before the cluster
+# hostname is set until the address has settled, then turned back on, and
+# resolved announces only the addresses held then:
+#
+#   mdns-hold     networkd's runtime per-link SetLinkMulticastDNS ... no on
+#                 every wired link, recording each link held. networkd keeps the
+#                 value without reconfiguring the link, and drops it when the
+#                 link goes or networkd restarts, so the hold fails open.
+#   hold-wait     wait-settled, then mdns-restore. Returns at once when
+#                 mdns-hold held nothing, so mDNS stays on, as before.
+#   mdns-restore  SetLinkMulticastDNS ... yes (20-wired.network's value) on each
+#                 link mdns-hold recorded, and only those.
+#   settled       exit 0 when a DHCPv4 lease is held and no wired link holds a
+#                 169.254/16 address or the fallback address; 1 otherwise.
+#   wait-settled  samples settled once a second until it holds, or until
+#                 RASPUTIN_FALLBACK_SETTLE_DEADLINE seconds (default 90) have
+#                 passed. That bound and the sampling are the one timer in this
+#                 file, approved as EX-2 in EXCEPTIONS.md: "no DHCP server" has
+#                 no positive fact, and nothing the image can wait on reports a
+#                 169.254 address going.
+#
+# The calls go to networkd, never to resolved: resolved's own per-link setter
+# refuses a link networkd manages.
+#
 # Why a drop-in under /run rather than `ip addr add`. networkd owns every
 # address on a link it manages. An address added behind its back is "foreign"
 # and is flushed the next time networkd configures the link (a reconfigure, a
@@ -84,11 +114,19 @@ NETWORKCTL="${RASPUTIN_FALLBACK_NETWORKCTL:-networkctl}"
 IP="${RASPUTIN_FALLBACK_IP:-ip}"
 SYSTEMCTL="${RASPUTIN_FALLBACK_SYSTEMCTL:-systemctl}"
 FLOCK="${RASPUTIN_FALLBACK_FLOCK:-flock}"
+BUSCTL="${RASPUTIN_FALLBACK_BUSCTL:-busctl}"
+SETTLE_DEADLINE="${RASPUTIN_FALLBACK_SETTLE_DEADLINE:-90}"
 
 DROPIN="$DROPIN_DIR/50-rasputin-fallback.conf"
 RELEASE_UNIT=rasputin-fallback-address-release.service
+# The links mdns-hold turned mDNS off on, one "<ifindex> <name>" per line.
+# mdns-restore acts on these and nothing else, so a hold that never took effect
+# is never reported as mDNS left off.
+MDNS_HELD="$STATE_DIR/mdns-held"
 
 log() { printf 'rasputin-fallback-address: %s\n' "$*" >&2; }
+# journald reads a leading <N> as the line's syslog level: 4 warning, 3 error.
+log_at() { _la_level=$1; shift; printf '<%s>rasputin-fallback-address: %s\n' "$_la_level" "$*" >&2; }
 
 # The fact. Same test as the release path unit's PathExistsGlob: the shell's *
 # skips dot files just as glob(3) does, so networkd's temp files never count.
@@ -97,6 +135,15 @@ lease_held() {
 		[ -e "$f" ] && return 0
 	done
 	return 1
+}
+
+# The leased addresses, one per line: ADDRESS= in each of networkd's lease
+# files, the same files (and the same dot-file skip) as lease_held.
+lease_addresses() {
+	for f in "$LEASE_DIR"/*; do
+		[ -r "$f" ] && sed -n 's/^ADDRESS=//p' "$f"
+	done
+	return 0
 }
 
 # apply and release must not interleave: a release that deletes the drop-in
@@ -123,6 +170,186 @@ wired_links() {
 		[ -e "$d" ] && basename "$d"
 	done
 }
+
+# The fallback address this box would take: RASPUTIN_FALLBACK_ADDRESS from
+# node.env, or the documented default. Sets FALLBACK_ADDRESS. The operator can
+# override the address in the seed (it reaches us via node.env), for a bench or
+# a site that already uses 192.168.1.0/24 for something else.
+resolve_fallback_address() {
+	if [ -r "$NODE_ENV" ]; then
+		# shellcheck disable=SC1090
+		. "$NODE_ENV" 2>/dev/null || true
+	fi
+	# SET BUT EMPTY is an explicit opt-out; UNSET takes the documented default.
+	# Testing the value alone (-n) cannot tell those apart and silently turns an
+	# operator's deliberate "" into 192.168.1.2 -- caught by the test suite.
+	if [ -n "${RASPUTIN_FALLBACK_ADDRESS+set}" ]; then
+		FALLBACK_ADDRESS="$RASPUTIN_FALLBACK_ADDRESS"
+	else
+		FALLBACK_ADDRESS=192.168.1.2/24
+	fi
+}
+
+# The IPv4 addresses (with prefix) the kernel holds on link $1, one per line.
+# Fails when ip does.
+link_addresses() {
+	_lad_out=$("$IP" -4 -o addr show dev "$1" 2>/dev/null) || return 1
+	printf '%s\n' "$_lad_out" | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") print $(i + 1) }'
+}
+
+# The settled fact: a DHCPv4 lease is held, and no wired link holds a 169.254/16
+# address or the fallback address. Tied to neither the kernel's dynamic flag (an
+# infinite lease is reported permanent) nor to every address being dynamic (a
+# second NIC may hold its own). An ip or sysfs failure, or no wired link at all,
+# is not settled: the bound in wait-settled decides then. Needs FALLBACK_ADDRESS.
+# The fallback address is not residue when it is the lease itself (a DHCP pool
+# that hands out 192.168.1.2): an address equal to a lease file's ADDRESS= is
+# skipped.
+settled() {
+	lease_held || return 1
+	_st_leases=$(lease_addresses)
+	_st_links=$(wired_links)
+	[ -n "$_st_links" ] || return 1
+	_st_all=""
+	while read -r _st_n; do
+		_st_addrs=$(link_addresses "$_st_n") || return 1
+		_st_all="$_st_all$_st_addrs
+"
+	done <<EOF
+$_st_links
+EOF
+	while read -r _st_a; do
+		case "$_st_a" in 169.254.*) return 1 ;; esac
+		if [ -n "$FALLBACK_ADDRESS" ] && [ "${_st_a%%/*}" = "${FALLBACK_ADDRESS%%/*}" ]; then
+			case "
+$_st_leases
+" in
+			*"
+${_st_a%%/*}
+"*) ;;
+			*) return 1 ;;
+			esac
+		fi
+	done <<EOF
+$_st_all
+EOF
+	return 0
+}
+
+# "link=<n> addresses=<a>,<b>" for each wired link, one per line, for the log.
+describe_links() {
+	wired_links | while read -r _dl_n; do
+		_dl_a=$(link_addresses "$_dl_n" | tr '\n' ',')
+		_dl_a=${_dl_a%,}
+		printf 'link=%s addresses=%s\n' "$_dl_n" "${_dl_a:-none}"
+	done
+}
+
+# Sample the settled fact once a second until it holds or SETTLE_DEADLINE
+# seconds have passed (EX-2 in EXCEPTIONS.md). Always returns 0: either way the
+# next step is to turn mDNS back on.
+wait_settled() {
+	resolve_fallback_address
+	_ws_waited=0
+	while ! settled; do
+		if [ "$_ws_waited" -ge "$SETTLE_DEADLINE" ]; then
+			if lease_held; then _ws_lease=yes; else _ws_lease=no; fi
+			describe_links | while read -r _ws_line; do
+				log_at 4 "no DHCPv4 lease without boot-time addresses after ${SETTLE_DEADLINE}s - restoring mDNS on the addresses held $_ws_line lease=$_ws_lease"
+			done
+			return 0
+		fi
+		sleep 1
+		_ws_waited=$((_ws_waited + 1))
+	done
+	describe_links | while read -r _ws_line; do
+		log "address settled $_ws_line waited_s=$_ws_waited"
+	done
+	return 0
+}
+
+# networkd's runtime per-link mDNS setting. $1 ifindex, $2 yes or no. Prints
+# busctl's error on failure.
+set_link_mdns() {
+	{ "$BUSCTL" call org.freedesktop.network1 /org/freedesktop/network1 \
+		org.freedesktop.network1.Manager SetLinkMulticastDNS is "$1" "$2" >/dev/null; } 2>&1
+}
+
+# Turn mDNS back on for every link in MDNS_HELD. A link that will not take it
+# stays in the file, so ExecStopPost's run tries it again. Returns non-zero if
+# any link is still held.
+mdns_restore() {
+	[ -s "$MDNS_HELD" ] || return 0
+	_mr_rc=0
+	_mr_left=""
+	while read -r _mr_idx _mr_n; do
+		[ -n "$_mr_idx" ] || continue
+		if _mr_err=$(set_link_mdns "$_mr_idx" yes); then
+			log "mDNS restored link=$_mr_n"
+		else
+			log_at 3 "could not turn mDNS back on link=$_mr_n error=$_mr_err - mDNS stays off on $_mr_n until systemd-networkd restarts or the box reboots"
+			_mr_left="$_mr_left$_mr_idx $_mr_n
+"
+			_mr_rc=1
+		fi
+	done < "$MDNS_HELD"
+	if ! { printf '%s' "$_mr_left" > "$MDNS_HELD.tmp" && mv "$MDNS_HELD.tmp" "$MDNS_HELD"; }; then
+		log_at 3 "could not rewrite $MDNS_HELD - the next restore tries every link again"
+		_mr_rc=1
+	fi
+	return "$_mr_rc"
+}
+
+# Turn mDNS off on every wired link, recording each one held. On the first
+# failure, give back what was taken and stop: mDNS is then on everywhere, as it
+# was before this hold existed. Always returns 0.
+mdns_hold() {
+	mkdir -p "$STATE_DIR" || { log_at 4 "could not create $STATE_DIR - mDNS not held"; return 0; }
+	: > "$MDNS_HELD" || { log_at 4 "could not write $MDNS_HELD - mDNS not held"; return 0; }
+	_mh_links=$(wired_links)
+	while read -r _mh_n; do
+		[ -n "$_mh_n" ] || continue
+		_mh_idx=$(cat "$SYSCLASS/$_mh_n/ifindex" 2>/dev/null)
+		if [ -z "$_mh_idx" ]; then
+			log_at 4 "could not read the ifindex of link=$_mh_n - mDNS not held, it stays on"
+			mdns_restore
+			return 0
+		fi
+		if _mh_err=$(set_link_mdns "$_mh_idx" no); then
+			printf '%s %s\n' "$_mh_idx" "$_mh_n" >> "$MDNS_HELD"
+			log "mDNS held off until the address settles link=$_mh_n"
+		else
+			log_at 4 "could not hold mDNS off link=$_mh_n error=$_mh_err - mDNS not held, it stays on"
+			mdns_restore
+			return 0
+		fi
+	done <<EOF
+$_mh_links
+EOF
+	return 0
+}
+
+case "$MODE" in
+	settled)
+		resolve_fallback_address
+		settled && exit 0
+		exit 1 ;;
+	wait-settled)
+		wait_settled
+		exit 0 ;;
+	mdns-hold)
+		mdns_hold
+		exit 0 ;;
+	mdns-restore)
+		mdns_restore
+		exit $? ;;
+	hold-wait)
+		# Nothing held (a failed hold, or no wired link): nothing to wait for.
+		[ -s "$MDNS_HELD" ] || exit 0
+		wait_settled
+		mdns_restore
+		exit $? ;;
+esac
 
 # ---------------------------------------------------------------------------
 # lease-held: ExecCondition for the release unit.
@@ -196,28 +423,14 @@ if [ "$MODE" = "release" ]; then
 fi
 
 if [ "$MODE" != "apply" ]; then
-	log "unknown mode '$MODE' (expected apply, release or lease-held)"
+	log "unknown mode '$MODE' (expected apply, release, lease-held, settled, wait-settled, mdns-hold, mdns-restore or hold-wait)"
 	exit 2
 fi
 
 # ---------------------------------------------------------------------------
 # apply: the boot-time decision.
 
-# The operator can override the address in the seed (it reaches us via
-# node.env), for a bench or a site that already uses 192.168.1.0/24 for
-# something else. Unset -> the documented default.
-if [ -r "$NODE_ENV" ]; then
-	# shellcheck disable=SC1090
-	. "$NODE_ENV" 2>/dev/null || true
-fi
-# SET BUT EMPTY is an explicit opt-out; UNSET takes the documented default.
-# Testing the value alone (-n) cannot tell those apart and silently turns an
-# operator's deliberate "" into 192.168.1.2 -- caught by the test suite.
-if [ -n "${RASPUTIN_FALLBACK_ADDRESS+set}" ]; then
-	FALLBACK_ADDRESS="$RASPUTIN_FALLBACK_ADDRESS"
-else
-	FALLBACK_ADDRESS=192.168.1.2/24
-fi
+resolve_fallback_address
 
 # An empty override is an explicit opt-out, not a fall-through to the default.
 if [ -z "$FALLBACK_ADDRESS" ]; then
