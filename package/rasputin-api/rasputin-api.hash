@@ -1,3 +1,3 @@
-# From https://github.com/geekdojo/rasputin-control-plane/releases/tag/v2026.12.1-dev.252 (*.hash assets)
-sha256  ecf4f28d2c04632821f6b15ae2a87316a60814ac0a086632f3bded7f16382c79  rasputin-api-2026.12.1-dev.252-linux-amd64.tar.gz
-sha256  489b2982808252779ce6841e53edb4f637b8afacaa505319a3d769505dc0f66f  rasputin-api-2026.12.1-dev.252-linux-arm64.tar.gz
+# From https://github.com/geekdojo/rasputin-control-plane/releases/tag/v2026.12.1 (*.hash assets)
+sha256  12e336ca7d533868e7727da72b265836481d73a6f286b48e051046aa6fc53ddd  rasputin-api-2026.12.1-linux-amd64.tar.gz
+sha256  dfbd0673bbcff064f47bc8c0a7c73a9f96a82827d419f4c8c0372950526dab84  rasputin-api-2026.12.1-linux-arm64.tar.gz
