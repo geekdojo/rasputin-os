@@ -1180,6 +1180,7 @@ if boot 2; then
 		# Zero is the pass; the control shows the shape matches real tokens.
 		SC="$(ssh_guest "OUT=$GUEST_PKI/out ROTATE_LEAF=$GUEST_PKI/rotate sh $GUEST_PKI/store-guest-checks.sh scan" 2>/dev/null | tr -d '\r')"
 		printf '%s\n' "$SC" | sed 's/^/    scan: /'
+		expect "boot 2: the scan ran to its end, not cut off by the SSH call's ${SSH_CALL_TIMEOUT:-120}s limit" yes "$(kv scan_done "$SC")"
 		expect "boot 2: the guest's grep reads binary files as text" ok "$(kv grep_a "$SC")"
 		expect "boot 2: the scan has both tokens and the written value" 3 "$(kv needles "$SC")"
 		expect "boot 2: control: the OpenBao token shape matches both tokens" 2 "$(kv control_bao_shape "$SC")"
