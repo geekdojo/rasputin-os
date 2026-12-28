@@ -174,10 +174,13 @@ scan() {
 	# token issued at run time reaches, and their size would dominate the run.
 	find "$PERSIST" -xdev -type f ! -path "$PERSIST/docker/*" ! -path "$PERSIST/containerd/*" >"$OUT/files" 2>/dev/null
 	echo "files=$(grep -c '' "$OUT/files")"
+	# Runs of NULs become one newline first, as in secret-scan.sh's scan_tree
+	# and for its reason: a NUL and a newline both bound a token shape, so the
+	# counts are the same without grep walking megabytes of zeros.
 	_v=0 _bb=0
 	while IFS= read -r f; do
-		grep -a -q -E "$V_RE" "$f" 2>/dev/null && _v=$((_v + 1))
-		grep -a -q -E "$B_RE" "$f" 2>/dev/null && _bb=$((_bb + 1))
+		tr -s '\000' '\n' 2>/dev/null <"$f" | grep -a -q -E "$V_RE" 2>/dev/null && _v=$((_v + 1))
+		tr -s '\000' '\n' 2>/dev/null <"$f" | grep -a -q -E "$B_RE" 2>/dev/null && _bb=$((_bb + 1))
 	done <"$OUT/files"
 	_x=$(scan_tree "$PERSIST" "$OUT/needles" "$PERSIST/docker" "$PERSIST/containerd" | sed -n 's/^files=[0-9]* files_exact=//p')
 	echo "files_vault_shape=$_v files_bao_shape=$_bb files_exact=${_x:-inconclusive}"
@@ -188,6 +191,8 @@ scan() {
 	_jx=$(scan_journal "$OUT/needles" | sed -n 's/^journal_lines=[0-9]* journal_exact=//p')
 	echo "journal_vault_shape=$(grep -a -c -E "$V_RE" "$OUT/journal") journal_bao_shape=$(grep -a -c -E "$B_RE" "$OUT/journal") journal_exact=${_jx:-inconclusive}"
 	rm -f "$OUT/journal" "$OUT/files"
+	# Last: without it the scan was cut off, and its missing counts are no leak.
+	echo "scan_done=yes"
 }
 
 case "${1:-}" in

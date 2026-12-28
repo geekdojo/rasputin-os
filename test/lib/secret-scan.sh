@@ -7,6 +7,10 @@
 # is a fixed string, and it prints counts only, never a needle. Every NUL is
 # translated before grep reads it: busybox grep, the image's, with several
 # needles in -f misses a needle that follows a NUL on its line (F-967-14).
+# In a file, a run of NULs becomes one newline (tr -s): a needle holds neither,
+# so the counts are the same, and grep no longer walks the long zero runs of a
+# database or a preallocated journal file. Busybox grep took 5 s for 96 MB of
+# zeros natively, and minutes on an emulated guest.
 #
 #   scan_tree ROOT NEEDLES [EXCLUDE...]
 #       Every regular file under ROOT on its filesystem, but each EXCLUDE
@@ -46,7 +50,7 @@ scan_tree() {
 	_st_files=0 _st_x=0
 	while IFS= read -r _st_f; do
 		_st_files=$((_st_files + 1))
-		tr '\000' '\n' 2>/dev/null <"$_st_f" | grep -a -q -F -f "$_st_needles" 2>/dev/null && _st_x=$((_st_x + 1))
+		tr -s '\000' '\n' 2>/dev/null <"$_st_f" | grep -a -q -F -f "$_st_needles" 2>/dev/null && _st_x=$((_st_x + 1))
 	done <"$_st_needles.files"
 	rm -f "$_st_needles.files"
 	echo "files=$_st_files files_exact=$_st_x"

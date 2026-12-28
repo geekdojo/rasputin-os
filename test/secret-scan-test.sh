@@ -140,19 +140,32 @@ for SH in $TEST_SHELLS; do
 	SC=$(FAKE_JOURNAL="$G/journal" OUT="$G/out" ROTATE_LEAF="$G/rotate" PERSIST="$G/persist" \
 		shell_run "$G/store-guest-checks.sh" scan 2>&1)
 	keys=$(printf '%s\n' "$SC" | tr ' ' '\n' | cut -d= -f1 | tr '\n' ' ')
-	check "TC-967-10 [$SH] the store scan prints the keys it printed before the extraction" \
-		"$(yes_if test "$keys" = "grep_a needles control_bao_shape files files_vault_shape files_bao_shape files_exact journal_lines journal_vault_shape journal_bao_shape journal_exact ")" "$keys"
+	check "TC-967-10 [$SH] the store scan prints its keys in order, scan_done last" \
+		"$(yes_if test "$keys" = "grep_a needles control_bao_shape files files_vault_shape files_bao_shape files_exact journal_lines journal_vault_shape journal_bao_shape journal_exact scan_done ")" "$keys"
 	want="grep_a=ok
 needles=3
 control_bao_shape=2
 files=3
 files_vault_shape=0 files_bao_shape=1 files_exact=2
 journal_lines=3
-journal_vault_shape=0 journal_bao_shape=1 journal_exact=1"
+journal_vault_shape=0 journal_bao_shape=1 journal_exact=1
+scan_done=yes"
 	check "TC-967-10 [$SH] the store scan counts the planted token, the sentinel and the journal hit" \
 		"$(yes_if test "$SC" = "$want")" "$(printf '%s' "$SC" | tr '\n' '|')"
 	check "TC-967-10 [$SH] the store scan prints no token or value" \
 		"$(yes_if test "$(printf '%s\n' "$SC" | grep -c -F -f "$G/out/needles")" = 0)"
+	# A run of NULs is squeezed to one newline before grep. A token that a run
+	# of NULs bounds on either side is still counted, in both shapes and
+	# exactly, and one inside a longer word is still no Bao shape.
+	Z="$T/zeros"
+	mkdir -p "$Z"
+	{ printf 'x'; head -c 4096 /dev/zero; printf '%s' "$api"; head -c 4096 /dev/zero; printf 'y'; } >"$Z/bao"
+	{ printf 'x'; head -c 4096 /dev/zero; printf 'hvs.%s' "$(rand_alnum)"; printf '\000y'; } >"$Z/vault"
+	{ head -c 4096 /dev/zero; printf 'word%s' "s.$(rand_alnum)"; head -c 4096 /dev/zero; } >"$Z/word"
+	SC=$(FAKE_JOURNAL="$G/journal" OUT="$G/out" ROTATE_LEAF="$G/rotate" PERSIST="$Z" \
+		shell_run "$G/store-guest-checks.sh" scan 2>&1)
+	check "[$SH] the store scan counts tokens between runs of NULs" \
+		"$(yes_if test "$(printf '%s\n' "$SC" | grep '^files_vault_shape=')" = "files_vault_shape=1 files_bao_shape=1 files_exact=1")" "$SC"
 	rm "$G/secret-scan.sh"
 	SC=$(FAKE_JOURNAL="$G/journal" OUT="$G/out" ROTATE_LEAF="$G/rotate" PERSIST="$G/persist" \
 		shell_run "$G/store-guest-checks.sh" scan 2>&1)
