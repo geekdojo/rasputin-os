@@ -25,7 +25,7 @@ amd64 machine, with 4 GB of RAM or more. The Cortex-A72 boards (Pi 4 Model B,
 Pi 400, CM4, CM4S) are compute-only since 2026-11-08. The image does not
 enforce this yet: first boot takes the role from the seed on any board.
 
-> **Status: alpha.** Rasputin is in its commodity-hardware proof phase.
+> **Status: beta.** Rasputin is in its commodity-hardware proof phase.
 > Image layouts, partition schemes, and update formats change without notice.
 
 Rasputin is a modular, node-based homelab system; the system-level overview
