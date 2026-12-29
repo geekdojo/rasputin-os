@@ -26,7 +26,9 @@ Pi 400, CM4, CM4S) are compute-only since 2026-11-08. The image does not
 enforce this yet: first boot takes the role from the seed on any board.
 
 > **Status: beta.** Rasputin is in its commodity-hardware proof phase.
-> Image layouts, partition schemes, and update formats change without notice.
+> Starting with 2026.12.1, you can update to newer stable releases without
+> reflashing. Read the release notes before you update: if a release requires
+> installing another one first, they will say so.
 
 Rasputin is a modular, node-based homelab system; the system-level overview
 lives in
