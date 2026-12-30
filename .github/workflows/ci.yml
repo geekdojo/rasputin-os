@@ -884,6 +884,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The runner's kernel does not autoload the legacy x_tables modules from
+      # inside a container (it has no /lib/modules), so the tables and
+      # extensions the topology and the guard use are loaded on the host
+      # first. A module that will not load fails this step, never the suite.
+      - name: Load the legacy netfilter modules on the runner
+        run: |
+          sudo modprobe -a ip_tables iptable_filter iptable_nat iptable_mangle \
+            ip6_tables ip6table_filter ip6table_mangle \
+            xt_addrtype xt_tcpudp xt_MASQUERADE xt_connmark xt_CONNMARK
       - name: SSH guard against real netfilter and systemd (refused, open paths, daemon rules, restarts)
         run: sh test/ssh-guard-functional.sh
 
