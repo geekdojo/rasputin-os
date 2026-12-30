@@ -229,6 +229,13 @@ ln -sf /etc/systemd/system/rasputin-fallback-address-release.path \
 ln -sf /etc/systemd/system/rasputin-mdns-hold.service \
 	"$TARGET_DIR/etc/systemd/system/multi-user.target.wants/rasputin-mdns-hold.service"
 
+# The compute SSH guard (geekdojo/geekdojo-brain#1299): applies the persisted
+# cluster roster as netfilter rules on every boot, before docker, tailscaled and
+# the agent start. Enabled on every image; on any role but compute it touches
+# nothing and says so. See rasputin-ssh-guard.service.
+ln -sf /etc/systemd/system/rasputin-ssh-guard.service \
+	"$TARGET_DIR/etc/systemd/system/multi-user.target.wants/rasputin-ssh-guard.service"
+
 # Surface the node's IP at boot: this oneshot writes the real routable IP into
 # /etc/issue (-> /run/issue) once the network is up and re-renders agetty, AND
 # echoes it to the boot console so a chatty boot can't bury it. Deliberately not
