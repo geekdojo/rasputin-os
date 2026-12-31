@@ -524,6 +524,10 @@ ok "TC-1299-13 After=rasputin-firstboot.service" "$(yes_if eval 'words "$D" Unit
 for u in docker.service tailscaled.service rasputin-agent.service; do
 	ok "TC-1299-13 Before= names $u" "$(yes_if eval 'words "$D" Unit Before | grep -qxF $u')"
 done
+# systemd keeps the last assignment; a finite span has a non-zero number and no "infinity".
+TSS=$(values "$D" Service TimeoutStartSec | tail -n 1)
+ok "TC-1299-13 TimeoutStartSec= in [Service] is finite (not absent, 0 or infinity)" \
+	"$(yes_if eval 'printf "%s\n" "$TSS" | grep -Eqx "([0-9]+(us|ms|s|sec|m|min|h|hr)?[[:blank:]]*)+" && printf "%s\n" "$TSS" | grep -q "[1-9]"')" "TimeoutStartSec='$TSS'"
 ok "TC-1299-13 RuntimeDirectory=rasputin-ssh-guard" "$(yes_if test "$(values "$D" Service RuntimeDirectory)" = rasputin-ssh-guard)"
 ok "TC-1299-13 RuntimeDirectoryPreserve=yes" "$(yes_if test "$(values "$D" Service RuntimeDirectoryPreserve)" = yes)"
 ok "TC-1299-13 StartLimitIntervalSec=0" "$(yes_if test "$(values "$D" Unit StartLimitIntervalSec)" = 0)"

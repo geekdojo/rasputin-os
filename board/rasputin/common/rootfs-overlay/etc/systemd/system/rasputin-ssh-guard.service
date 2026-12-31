@@ -28,6 +28,12 @@ StartLimitIntervalSec=0
 # again, and returns only once it has exited and written its record.
 Type=oneshot
 ExecStart=/usr/lib/rasputin/ssh-guard/rasputin-ssh-guard.sh apply
+# A oneshot has no start timeout by default, and this one holds back Docker,
+# tailscaled and the agent at boot, so a run that never ends must fail
+# rather than wait for ever (ARCH-FACTS, clarified 2026-11-14,
+# engineering/development-principles.md). A normal run takes under a second;
+# the agent waits 150 s per restart, so systemd fails the run first.
+TimeoutStartSec=90s
 # The outcome record. Kept after the oneshot exits, so the agent can read
 # what the last run applied; tmpfs, so it lasts for this boot only.
 RuntimeDirectory=rasputin-ssh-guard

@@ -617,13 +617,6 @@ jobs:
         env:
           REQUIRE_BUSYBOX: "1"
         run: sh test/ssh-guard-test.sh
-      # The guard's roster comes from the agent, so an OS that pins an agent
-      # older than the roster release (test/fixtures/ssh-guard/roster-min-agent)
-      # would leave every compute refusing all outbound SSH for good. This step
-      # fails while the pin in package/rasputin-agent/rasputin-agent.mk ranks
-      # below that floor, and on any later downgrade (plan E5).
-      - name: SSH guard agent-pin floor
-        run: sh test/ssh-guard-test.sh --pin-floor
       # release.yml's sign step runs scripts/memory-floor.sh to put the
       # control plane's memory floor, and identityService when the rootfs
       # carries keycloak.service, in manifest.json
@@ -895,6 +888,20 @@ jobs:
             xt_addrtype xt_tcpudp xt_MASQUERADE xt_connmark
       - name: SSH guard against real netfilter and systemd (refused, open paths, daemon rules, restarts)
         run: sh test/ssh-guard-functional.sh
+
+  # The guard's roster comes from the agent, so an OS that pins an agent
+  # older than the roster release (test/fixtures/ssh-guard/roster-min-agent)
+  # would leave every compute refusing all outbound SSH for good. This job
+  # fails while the pin in package/rasputin-agent/rasputin-agent.mk ranks
+  # below that floor, and on any later downgrade (plan E5). It is a job of its
+  # own so that, while it is red by design, the shell job's later steps still
+  # run.
+  ssh-guard-pin-floor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: SSH guard agent-pin floor
+        run: sh test/ssh-guard-test.sh --pin-floor
 
   # The console root password's arrangement (geekdojo/geekdojo-brain#546) is
   # one tmpfiles.d line and a symlink, and the claim it rests on is a claim
