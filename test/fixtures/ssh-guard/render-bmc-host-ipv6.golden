@@ -1,0 +1,9 @@
+*mangle
+:RASPUTIN-SSH - [0:0]
+-A RASPUTIN-SSH -s fd7a:115c:a1e0::20 -p tcp --dport 22 -j DROP
+-A RASPUTIN-SSH -s fd7a:115c:a1e0::30 -p tcp --dport 22 -j DROP
+-A RASPUTIN-SSH -d fd7a:115c:a1e0::1 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d fd7a:115c:a1e0::2 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d fd7a:115c:a1e0::20 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d fd7a:115c:a1e0::30 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+COMMIT

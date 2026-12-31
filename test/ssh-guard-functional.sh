@@ -20,7 +20,10 @@
 # these:
 #   LAN bridge (netns lan)     compute 10.50.0.10, peer c2 10.50.0.20,
 #                              cp 10.50.0.2, fw 10.50.0.1 (the compute's
-#                              default route), owner 10.50.0.50
+#                              default route), owner 10.50.0.50, and the
+#                              cluster's BMC 10.50.0.9 (netns bmc, LAN only;
+#                              the bmc line of test/fixtures/ssh-guard/
+#                              roster-bmc, under the compute's own id c1)
 #   mesh bridge (netns mesh)   each node's link is named tailscale0:
 #                              100.64.0.<n>/24 and fd7a:115c:a1e0::<n>/48
 #   fw's WAN                   203.0.113.7 on a dummy link in fw, routed from
@@ -57,6 +60,10 @@
 #                     TC-1299-18 still refused, one jump per hook
 #   TC-1299-21        a roster line under c9 carrying the compute's own LAN
 #                     address: owner and cp to compute :22 there still work
+#   TC-1300-22        the marked roster, whose bmc line is under c1 itself:
+#                     applied; compute host and a docker0 container to the
+#                     BMC :22 refused, :443 answered, where under roster-valid
+#                     the same :22 answered
 #   TC-1299-23 2..4   malformed then valid then six restarts in 10 s
 #   TC-1299-46        a guard that hangs on every run: systemd fails each
 #                     run at its timeout, and a stand-in agent on the real
@@ -94,6 +101,7 @@ OUTCOME_LIB="$OVERLAY/usr/lib/rasputin/outcome/outcome.sh"
 UNIT="$OVERLAY/etc/systemd/system/rasputin-ssh-guard.service"
 AGENT_UNIT="$OVERLAY/etc/systemd/system/rasputin-agent.service"
 ROSTER_FIX="$ROOT/test/fixtures/ssh-guard/roster-valid"
+BMC_FIX="$ROOT/test/fixtures/ssh-guard/roster-bmc"
 BASE=rasputin-ssh-guard-functional:f43-systemd-258.11
 IMAGE="rasputin-ssh-guard-functional:boot-$$"
 CTR_DEADLINE="${SSH_GUARD_TEST_DEADLINE:-90}"
@@ -102,7 +110,7 @@ REC=/run/rasputin-ssh-guard/outcome
 RST=/var/lib/rasputin/agent-state/cluster-nodes
 
 command -v docker >/dev/null 2>&1 || { echo "FAILED: this test needs docker, and docker is not on PATH."; exit 1; }
-for f in "$SCRIPT" "$OUTCOME_LIB" "$UNIT" "$AGENT_UNIT" "$ROSTER_FIX"; do
+for f in "$SCRIPT" "$OUTCOME_LIB" "$UNIT" "$AGENT_UNIT" "$ROSTER_FIX" "$BMC_FIX"; do
 	[ -f "$f" ] || { echo "FAILED: the file $f is missing."; exit 1; }
 done
 
@@ -127,6 +135,7 @@ cp "$SCRIPT" "$CTX/rasputin-ssh-guard.sh"
 cp "$OUTCOME_LIB" "$CTX/outcome.sh"
 cp "$UNIT" "$CTX/$SVC"
 cp "$ROSTER_FIX" "$CTX/roster-valid"
+cp "$BMC_FIX" "$CTX/roster-bmc"
 docker build -q -t "$IMAGE" -f - "$CTX" >/dev/null <<DOCKERFILE || { echo "FAILED: the boot image could not be built."; exit 1; }
 FROM $BASE
 # TEST HARNESS: what the probes need. iptables-legacy is the only iptables
@@ -139,6 +148,7 @@ COPY rasputin-ssh-guard.sh /usr/lib/rasputin/ssh-guard/rasputin-ssh-guard.sh
 COPY outcome.sh /usr/lib/rasputin/outcome/outcome.sh
 COPY $SVC /etc/systemd/system/$SVC
 COPY roster-valid /roster-valid
+COPY roster-bmc /roster-bmc
 RUN chmod 0755 /usr/lib/rasputin/ssh-guard/rasputin-ssh-guard.sh \\
  && mkdir -p /etc/systemd/system/multi-user.target.wants /var/lib/rasputin/agent-state \\
  && ln -s /etc/systemd/system/$SVC /etc/systemd/system/multi-user.target.wants/$SVC
@@ -188,6 +198,11 @@ node peer 20
 node cp 2
 node fw 1
 node owner 50
+# The BMC: on the LAN only.
+ip netns add bmc
+ip -n bmc link set lo up
+plug bmc eth0 lan
+ip -n bmc addr add 10.50.0.9/24 dev eth0
 ip link set lo up
 ip route add default via 10.50.0.1
 ip -n fw link add wan0 type dummy
@@ -230,11 +245,12 @@ listen peer peer
 listen cp cp
 listen fw fw
 listen owner owner
+listen bmc bmc
 # cp as a jump host: :2222 on cp relays to the compute s :22.
 ip netns exec cp setsid -f ncat -lk -p 2222 --sh-exec "ncat --recv-only -w 2 10.50.0.10 22" >/dev/null 2>&1
 ' || { echo "FAILED: the topology could not be set up."; exit 1; }
 wait_for "every listener is up" \
-	'for ns in "" peer cp fw owner; do for p in 22 443; do if [ -z "$ns" ]; then ss -Hltn "sport = :$p" | grep -q .; else ip netns exec $ns ss -Hltn "sport = :$p" | grep -q .; fi || exit 1; done; done' || exit 1
+	'for ns in "" peer cp fw owner bmc; do for p in 22 443; do if [ -z "$ns" ]; then ss -Hltn "sport = :$p" | grep -q .; else ip netns exec $ns ss -Hltn "sport = :$p" | grep -q .; fi || exit 1; done; done' || exit 1
 
 # --- probes -------------------------------------------------------------------
 # probe FROM ADDR PORT — connect from FROM (a netns, or "-" for the compute
@@ -400,6 +416,25 @@ restart_check "TC-1299-21" 0
 check "TC-1299-21 the -d rule for 10.50.0.10 is in place" \
 	"$(yes_if test "$(inside "iptables -w -t mangle -S RASPUTIN-SSH | grep -c -- '-d 10.50.0.10/32 '")" = 1)"
 for src in owner cp; do answers "TC-1299-21" "$src" 10.50.0.10 22 compute; done
+
+# --- TC-1300-22: the BMC-host compute and its own bmc address -----------------
+echo "TC-1300-22: the marked roster, its bmc line under this compute's own id"
+inside "install -m 0600 /roster-valid $RST"
+restart_check "TC-1300-22 roster-valid first" 0
+for src in - ctr0; do answers "TC-1300-22 under roster-valid (no bmc line)" "$src" 10.50.0.9 22 bmc; done
+inside "install -m 0600 /roster-bmc $RST"
+restart_check "TC-1300-22" 0
+check "TC-1300-22 applied" "$(yes_if test "$(rec state)/$(rec reason)" = applied/ok)" "$(rec state)/$(rec reason)"
+check "TC-1300-22 the -d rule for the bmc address 10.50.0.9 is in place" \
+	"$(yes_if test "$(inside "iptables -w -t mangle -S RASPUTIN-SSH | grep -c -- '-d 10.50.0.9/32 '")" = 1)"
+check "TC-1300-22 no -s rule for the bmc address 10.50.0.9" \
+	"$(yes_if test "$(inside "iptables -w -t mangle -S RASPUTIN-SSH | grep -c -- '-s 10.50.0.9/32 '")" = 0)"
+for src in - ctr0; do
+	refused "TC-1300-22" "$src" 10.50.0.9
+	answers "TC-1300-22" "$src" 10.50.0.9 443 bmc
+done
+check "TC-1300-22 no rule carries this compute's own compute address 10.50.0.10" \
+	"$(yes_if test "$(inside "iptables -w -t mangle -S RASPUTIN-SSH | grep -c -- ' 10.50.0.10/32 '")" = 0)"
 
 # --- TC-1299-23 steps 2 to 4 --------------------------------------------------
 echo "TC-1299-23 steps 2 to 4: malformed, valid again, a burst of six"

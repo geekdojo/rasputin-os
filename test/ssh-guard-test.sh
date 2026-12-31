@@ -107,8 +107,15 @@ VALID="$FIX/roster-valid"
 # TC-1299-11, TC-1299-37: the SHA-256 of the shared fixture. The control
 # plane's proto.RosterFingerprint test pins the same value for the same bytes.
 VALID_SHA=4164936d27bdef8f0cae6f938738adebe080c3854c1d58dc9731167ff19a5937
+# TC-1300-23: the shared marked fixture, roster-valid plus "c1 bmc 10.50.0.9",
+# byte for byte the control plane's proto/testdata/roster/cluster-nodes-bmc.
+# The control plane's proto.RenderRosterFile test pins the same SHA-256.
+BMC="$FIX/roster-bmc"
+BMC_SHA=d8bed05e60837a7a78e67750fcd65c342638073bb718d213c43363152fa65582
 for f in "$SCRIPT" "$UNIT" "$POST_BUILD" "$SHIM" "$VALID" "$MIN_AGENT" \
-	"$FIX/render-ipv4.golden" "$FIX/render-ipv6.golden"; do
+	"$FIX/render-ipv4.golden" "$FIX/render-ipv6.golden" "$BMC" \
+	"$FIX/render-bmc-host-ipv4.golden" "$FIX/render-bmc-host-ipv6.golden" \
+	"$FIX/render-bmc-other-ipv4.golden" "$FIX/render-bmc-other-ipv6.golden"; do
 	[ -f "$f" ] || { echo "FAILED: the file $f is missing." >&2; exit 1; }
 done
 . "$ROOT/test/lib/unit-directives.sh"
@@ -293,6 +300,56 @@ for SH in $TEST_SHELLS; do
 		"$(yes_if grep -qxF -- '-A RASPUTIN-SSH -d 10.50.0.10 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP' "$W/stdout")" "$(cat "$W/stdout")"
 	ok "TC-1299-03 every -d rule carries addrtype ! --dst-type LOCAL" \
 		"$(yes_if not eval "grep -- ' -d ' '$W/stdout' | grep -v -- '-m addrtype ! --dst-type LOCAL -j DROP\$' >/dev/null")"
+
+	# --- TC-1300-22: bmc lines get only the outbound drop ------------------------
+	# The marked fixture's one bmc line sits under c1. As c2, c1 is another node:
+	# its bmc address is dropped outbound like every other node's. As c1, the
+	# BMC host, its own bmc line still gets the outbound drop while its own
+	# compute lines get no rule. In neither does a bmc address get a -s rule.
+	BMC_A=10.50.0.9
+	for row in c2:other c1:host; do
+		id=${row%%:*} kind=${row#*:}
+		setup compute "$id"
+		cp "$BMC" "$ROSTER"
+		for fam in ipv4 ipv6; do
+			guard render "$fam"
+			ok "TC-1300-22 $kind ($id): render $fam exits 0" "$(yes_if test "$RC" = 0)" "rc=$RC $(cat "$W/stderr")"
+			ok "TC-1300-22 $kind ($id): render $fam matches render-bmc-$kind-$fam.golden" \
+				"$(yes_if cmp -s "$W/stdout" "$FIX/render-bmc-$kind-$fam.golden")" "$(diff "$FIX/render-bmc-$kind-$fam.golden" "$W/stdout" | head -10)"
+			cp "$W/stdout" "$W/render-$fam"
+		done
+		ok "TC-1300-22 $kind ($id): the bmc address $BMC_A gets the outbound drop" \
+			"$(yes_if grep -qxF -- "-A RASPUTIN-SSH -d $BMC_A -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP" "$W/render-ipv4")" "$(cat "$W/render-ipv4")"
+		ok "TC-1300-22 $kind ($id): the bmc address $BMC_A gets no inbound -s rule" \
+			"$(yes_if not grep -qF -- "-s $BMC_A " "$W/render-ipv4")"
+		if [ "$kind" = host ]; then
+			for a in 10.50.0.10 100.64.0.10 'fd7a:115c:a1e0::10 '; do
+				ok "TC-1300-22 host (c1): no rule carries c1's own compute address $a" \
+					"$(yes_if not grep -qF -- " $a" "$W/render-ipv4" "$W/render-ipv6")"
+			done
+			# The one change from the unmarked roster is the bmc drop.
+			ok "TC-1300-22 host (c1): the render is roster-valid's plus the one bmc -d rule" \
+				"$(yes_if test "$(grep -vxF -- "-A RASPUTIN-SSH -d $BMC_A -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP" "$W/render-ipv4")" = "$(cat "$FIX/render-ipv4.golden")")"
+		fi
+		# TC-1300-23: validate accepts the marked fixture; apply records its SHA.
+		guard apply
+		ok "TC-1300-23 $kind ($id): the marked fixture applies, exit 0 state=applied reason=ok" \
+			"$(yes_if test "$RC/$(rec state)/$(rec reason)" = 0/applied/ok)" "$RC/$(rec state)/$(rec reason) $(cat "$W/stdout")"
+		ok "TC-1300-23 $kind ($id): roster= is the marked fixture's pinned SHA-256" \
+			"$(yes_if test "$(rec roster)" = "$BMC_SHA")" "$(rec roster)"
+	done
+	ok "TC-1300-22 host (c1): the counts are 4 10 2 4" \
+		"$(yes_if test "$(rec in4) $(rec out4) $(rec in6) $(rec out6)" = '4 10 2 4')" "$(rec in4) $(rec out4) $(rec in6) $(rec out6)"
+	for bad in 'c1 bmc 10.50.0.300' 'c9 bmc 10.50.0.0/24' 'c9 bmc 10.50.0.9 extra'; do
+		setup
+		bad_roster "$ROSTER" "$bad"
+		guard apply
+		ok "TC-1300-22 malformed bmc line '$bad': exit 1 state=closed reason=malformed" \
+			"$(yes_if test "$RC/$(rec state)/$(rec reason)" = 1/closed/malformed)" "$RC/$(rec state)/$(rec reason)"
+		ok "TC-1300-22 malformed bmc line '$bad': one <3> line naming line 3" \
+			"$(yes_if test "$(nlines "$W/stdout")/$(prio_lines 3)" = 1/1 -a -n "$(grep -F ' line 3 ' "$W/stdout")")" "$(cat "$W/stdout")"
+		closed_only "TC-1300-22 malformed bmc line '$bad'"
+	done
 
 	# --- TC-1299-04: every malformed roster is closed, and nothing of it is restored
 	cr=$(printf '\r')
@@ -515,8 +572,15 @@ for SH in $TEST_SHELLS; do
 	done
 done
 
-# --- TC-1299-13: the unit, statically -----------------------------------------
+# --- TC-1300-23: the shared marked fixture's bytes ----------------------------
 SH=static
+ok "TC-1300-23 roster-bmc is 453 bytes" "$(yes_if test "$(wc -c < "$BMC" | tr -d ' ')" = 453)"
+ok "TC-1300-23 roster-bmc holds no CR" "$(yes_if not grep -q "$(printf '\r')" "$BMC")"
+ok "TC-1300-23 roster-bmc ends in LF" "$(yes_if test "$(tail -c 1 "$BMC" | od -An -c | tr -d ' ')" = '\n')"
+ok "TC-1300-23 roster-bmc has the pinned SHA-256" \
+	"$(yes_if test "$(sha256sum < "$BMC" | awk '{ print $1 }')" = "$BMC_SHA")" "$(sha256sum < "$BMC")"
+
+# --- TC-1299-13: the unit, statically -----------------------------------------
 D=$(directives "$UNIT")
 ok "TC-1299-13 Type=oneshot" "$(yes_if test "$(values "$D" Service Type)" = oneshot)"
 ok "TC-1299-13 no RemainAfterExit=yes" "$(yes_if not eval 'values "$D" Service RemainAfterExit | grep -qix yes')"
