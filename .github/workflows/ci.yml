@@ -603,6 +603,20 @@ jobs:
           TEST_SHELLS: "dash busybox_sh"
           REQUIRE_BUSYBOX: "1"
         run: sh test/security-floor-test.sh
+      # The compute SSH guard (geekdojo/geekdojo-brain#1299) turns the cluster
+      # roster into the netfilter rules that refuse SSH from a compute to the
+      # other cluster nodes. It is the last boundary before root netfilter
+      # input, so every state is run here against a shim that captures what
+      # reaches iptables-restore: the golden render, no control-plane or
+      # firewall address in an inbound rule, every malformed roster closed with
+      # nothing of it restored, a missing roster refusing all outbound SSH, the
+      # outcome record, the unit's directives and the kernel options it needs.
+      # Under dash, bash, busybox ash and busybox's own applets, sha256sum
+      # included.
+      - name: SSH guard tests
+        env:
+          REQUIRE_BUSYBOX: "1"
+        run: sh test/ssh-guard-test.sh
       # release.yml's sign step runs scripts/memory-floor.sh to put the
       # control plane's memory floor, and identityService when the rootfs
       # carries keycloak.service, in manifest.json
@@ -850,6 +864,44 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fallback address against real networkd (no DHCP, DHCP, late lease, carrier flap)
         run: sh test/fallback-address-functional.sh
+
+  # The compute SSH guard (geekdojo/geekdojo-brain#1299) against real
+  # iptables-legacy, the runner's netfilter and network namespaces, and real
+  # systemd 258.11 as PID 1, the nearest Fedora 43 build to the image's 258.12.
+  # The unit test proves which rules are handed to iptables; only a kernel can
+  # show what they do to packets from the host, Docker's default network, a
+  # user network and a runner network, that every path into the node stays
+  # open, that the daemons' own rules cannot get in front of the chain, and
+  # that systemd re-runs the oneshot on every restart without rate-limiting it.
+  ssh-guard-functional:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The runner's kernel does not autoload the legacy x_tables modules from
+      # inside a container (it has no /lib/modules), so the tables and
+      # extensions the topology and the guard use are loaded on the host
+      # first. A module that will not load fails this step, never the suite.
+      - name: Load the legacy netfilter modules on the runner
+        run: |
+          sudo modprobe -a ip_tables iptable_filter iptable_nat iptable_mangle \
+            ip6_tables ip6table_filter ip6table_mangle \
+            xt_addrtype xt_tcpudp xt_MASQUERADE xt_connmark
+      - name: SSH guard against real netfilter and systemd (refused, open paths, daemon rules, restarts)
+        run: sh test/ssh-guard-functional.sh
+
+  # The guard's roster comes from the agent, so an OS that pins an agent
+  # older than the roster release (test/fixtures/ssh-guard/roster-min-agent)
+  # would leave every compute refusing all outbound SSH for good. This job
+  # fails while the pin in package/rasputin-agent/rasputin-agent.mk ranks
+  # below that floor, and on any later downgrade (plan E5). It is a job of its
+  # own so that, while it is red by design, the shell job's later steps still
+  # run.
+  ssh-guard-pin-floor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: SSH guard agent-pin floor
+        run: sh test/ssh-guard-test.sh --pin-floor
 
   # The console root password's arrangement (geekdojo/geekdojo-brain#546) is
   # one tmpfiles.d line and a symlink, and the claim it rests on is a claim

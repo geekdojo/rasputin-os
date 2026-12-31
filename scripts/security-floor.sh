@@ -15,12 +15,9 @@
 #     release does not reach, so installing it would never clear the alert.
 # Both are refused here, before anything is signed or published.
 #
-# Ranking matches rasputin-control-plane releases.Compare: YYYY, MM and PATCH
-# compare as numbers, in that order (so 2026.09 < 2026.10 and 2026.10.9 <
-# 2026.10.10); for the same base, a stable version outranks any -dev.N, and a
-# higher N is newer. No shell arithmetic is used: $((09)) is an octal error in
-# dash, while test(1)'s -lt and -gt read 09 as decimal nine in dash, bash and
-# busybox ash, so each field is compared with test(1).
+# Ranking matches rasputin-control-plane releases.Compare, through
+# scripts/calver.sh: YYYY, MM and PATCH compare as numbers, in that order; for
+# the same base, a stable version outranks any -dev.N, and a higher N is newer.
 #
 # Exit status:
 #   0  FILE empty or absent (no output), or the floor is printed on stdout
@@ -41,46 +38,10 @@ fail() {
 file=$1
 release=$2
 
-# is_calver V — V is YYYY.M[M].PATCH with an optional -dev.N suffix.
-is_calver() {
-	printf '%s\n' "$1" | grep -Eqx '[0-9]{4}\.[0-9]{1,2}\.[0-9]+(-dev\.[0-9]+)?'
-}
-
-# cmp_num A B — prints -1, 0 or 1 as A is below, equal to or above B.
-cmp_num() {
-	_a=$1 _b=$2
-	if [ "$_a" -lt "$_b" ]; then
-		printf '%s' -1
-	elif [ "$_a" -gt "$_b" ]; then
-		printf '%s' 1
-	else
-		printf '%s' 0
-	fi
-}
-
-# above A B — succeeds when version A ranks strictly above version B.
-above() {
-	_va=${1%%-dev.*} _vb=${2%%-dev.*}
-	# Base fields, left to right: the first that differs decides.
-	_ra=$_va _rb=$_vb
-	for _i in 1 2 3; do
-		_fa=${_ra%%.*} _fb=${_rb%%.*}
-		_ra=${_ra#*.} _rb=${_rb#*.}
-		case "$(cmp_num "$_fa" "$_fb")" in
-			1) return 0 ;;
-			-1) return 1 ;;
-		esac
-	done
-	# Same base. Stable outranks dev; two devs compare by N.
-	case "$1" in *-dev.*) _da=${1##*-dev.} ;; *) _da="" ;; esac
-	case "$2" in *-dev.*) _db=${2##*-dev.} ;; *) _db="" ;; esac
-	if [ -z "$_da" ]; then
-		[ -n "$_db" ]
-		return
-	fi
-	[ -n "$_db" ] || return 1
-	[ "$(cmp_num "$_da" "$_db")" = 1 ]
-}
+# The ranking (is_calver, cmp_num, above) lives in scripts/calver.sh, shared
+# with test/ssh-guard-test.sh's agent-pin floor (geekdojo/geekdojo-brain#1299).
+# shellcheck source=scripts/calver.sh
+. "$(dirname "$0")/calver.sh"
 
 is_calver "$release" || fail 2 "release version '$release' is not CalVer (YYYY.MM.PATCH or YYYY.MM.PATCH-dev.N)"
 

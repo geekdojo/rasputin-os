@@ -1,0 +1,44 @@
+# The compute SSH guard (geekdojo/geekdojo-brain#1299): turns the cluster
+# roster the agent writes into netfilter rules that refuse SSH from this
+# compute node to every other cluster node, and from other compute and storage
+# nodes to it. The script header is the contract: the states, the rules, the
+# outcome record and the exit statuses. test/ssh-guard-test.sh asserts every
+# directive here; test/ssh-guard-functional.sh runs it under real systemd
+# 258.11, the nearest Fedora 43 build to the image's 258.12.
+#
+# This unit is the composition root: it sets none of the script's
+# RASPUTIN_SSHGUARD_* test overrides.
+[Unit]
+Description=Refuse SSH from this compute node to the other cluster nodes
+# firstboot writes node.env, which says whether this is a compute. On later
+# boots it is condition-skipped, which still satisfies the ordering.
+After=rasputin-firstboot.service
+# The persisted roster is applied before any container, the mesh or the agent
+# starts. Ordering only: a guard failure must not take the agent down, because
+# the agent is what reports it and what repairs it.
+Before=docker.service tailscaled.service rasputin-agent.service
+RequiresMountsFor=/var/lib/rasputin
+# The agent restarts this unit after every roster write. systemd's start rate
+# limit counts restarts too, so a burst of roster changes must never leave the
+# unit refused with start-limit-hit.
+StartLimitIntervalSec=0
+
+[Service]
+# Oneshot with no RemainAfterExit: every `systemctl restart` runs the script
+# again, and returns only once it has exited and written its record.
+Type=oneshot
+ExecStart=/usr/lib/rasputin/ssh-guard/rasputin-ssh-guard.sh apply
+# A oneshot has no start timeout by default, and this one holds back Docker,
+# tailscaled and the agent at boot, so a run that never ends must fail
+# rather than wait for ever (ARCH-FACTS, clarified 2026-11-14,
+# engineering/development-principles.md). A normal run takes under a second;
+# the agent waits 150 s per restart, so systemd fails the run first.
+TimeoutStartSec=90s
+# The outcome record. Kept after the oneshot exits, so the agent can read
+# what the last run applied; tmpfs, so it lasts for this boot only.
+RuntimeDirectory=rasputin-ssh-guard
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target
