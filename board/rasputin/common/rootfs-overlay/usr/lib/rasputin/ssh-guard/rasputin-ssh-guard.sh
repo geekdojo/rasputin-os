@@ -21,7 +21,7 @@
 # it is the last boundary before root netfilter input:
 #   line 1     exactly "rasputin-cluster-nodes 1"
 #   each other "<node-id> <role> <address>": node-id [a-z0-9-]+, role one of
-#              controlplane|firewall|compute|storage, address a dotted quad
+#              controlplane|firewall|compute|storage|bmc, address a dotted quad
 #              with each octet 0-255 and no leading zero, or lowercase
 #              [0-9a-f:]+ holding at least one colon
 #   refused    any other line (a blank line, a CR from CRLF line ends, a CIDR,
@@ -34,7 +34,11 @@
 #   inbound    -s A -p tcp --dport 22 -j DROP, for every address of a compute
 #              or storage node other than this node's id;
 #   outbound   -d A -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP,
-#              for every address of every node other than this node's id.
+#              for every address of every node other than this node's id, and
+#              for every bmc address, this node's own included: a bmc line
+#              names the cluster's board management controller, so a compute
+#              that hosts it still refuses SSH to it (geekdojo/geekdojo-brain
+#              #1300). A bmc address never gets an inbound rule.
 #   The addrtype match means no roster line can drop SSH addressed to this
 #   node. In PREROUTING the -s rules catch peers and the -d rules catch
 #   forwarded container traffic; in OUTPUT the -d rules catch the host.
@@ -151,7 +155,7 @@ validate() {
 			next
 		}
 		{
-			if ($0 !~ /^[a-z0-9-]+ (controlplane|firewall|compute|storage) [0-9a-f:.]+$/ || !addr($3)) {
+			if ($0 !~ /^[a-z0-9-]+ (controlplane|firewall|compute|storage|bmc) [0-9a-f:.]+$/ || !addr($3)) {
 				print "bad " NR " entry"; done = 1; exit
 			}
 			if ($2 == "controlplane") cp = 1
@@ -168,11 +172,12 @@ validate() {
 # --- rendering ---------------------------------------------------------------
 
 # addrs FAMILY SET — the sorted, distinct addresses of FAMILY (ipv4|ipv6) in
-# SET (in: compute and storage nodes; out: every node), leaving out every line
-# under this node's own id. Only called on a roster validate accepted.
+# SET (in: compute and storage nodes; out: every node and every bmc), leaving
+# out every line under this node's own id except its bmc lines, which the "in"
+# filter then drops. Only called on a roster validate accepted.
 addrs() {
 	awk -v me="$NODE_ID" -v fam="$1" -v set="$2" '
-		NR == 1 || $1 == me { next }
+		NR == 1 || ($1 == me && $2 != "bmc") { next }
 		set == "in" && $2 != "compute" && $2 != "storage" { next }
 		(fam == "ipv6") == (index($3, ":") > 0) { print $3 }
 	' "$ROSTER" | sort -u
@@ -292,7 +297,7 @@ cmd_apply() {
 			case "$kind" in
 				header) why="line $line is not the header rasputin-cluster-nodes 1" ;;
 				controlplane) why="it has no controlplane line (it ends at line $line)" ;;
-				*) why="line $line is not a valid <node-id> <role> <address> line" ;;
+				*) why="line $line is not a valid <node-id> <role> <address> line, with role controlplane, firewall, compute, storage or bmc" ;;
 			esac
 			apply_closed closed malformed 3 1 "The cluster roster $ROSTER was refused because $why, so all outbound SSH is refused."
 			;;

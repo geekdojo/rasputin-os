@@ -1,0 +1,17 @@
+*mangle
+:RASPUTIN-SSH - [0:0]
+-A RASPUTIN-SSH -s 10.50.0.20 -p tcp --dport 22 -j DROP
+-A RASPUTIN-SSH -s 10.50.0.30 -p tcp --dport 22 -j DROP
+-A RASPUTIN-SSH -s 100.64.0.20 -p tcp --dport 22 -j DROP
+-A RASPUTIN-SSH -s 100.64.0.30 -p tcp --dport 22 -j DROP
+-A RASPUTIN-SSH -d 10.50.0.1 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 10.50.0.2 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 10.50.0.20 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 10.50.0.30 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 10.50.0.9 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 100.64.0.1 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 100.64.0.2 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 100.64.0.20 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 100.64.0.30 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+-A RASPUTIN-SSH -d 203.0.113.7 -p tcp --dport 22 -m addrtype ! --dst-type LOCAL -j DROP
+COMMIT
