@@ -100,6 +100,7 @@ fi
 OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
 SCRIPT="$OVERLAY/usr/lib/rasputin/ssh-guard/rasputin-ssh-guard.sh"
 UNIT="$OVERLAY/etc/systemd/system/rasputin-ssh-guard.service"
+AGENT_UNIT="$OVERLAY/etc/systemd/system/rasputin-agent.service"
 POST_BUILD="$ROOT/board/rasputin/common/post-build.sh"
 SHIM="$ROOT/test/lib/ssh-guard-shim.sh"
 VALID="$FIX/roster-valid"
@@ -528,6 +529,20 @@ done
 TSS=$(values "$D" Service TimeoutStartSec | tail -n 1)
 ok "TC-1299-13 TimeoutStartSec= in [Service] is finite (not absent, 0 or infinity)" \
 	"$(yes_if eval 'printf "%s\n" "$TSS" | grep -Eqx "([0-9]+(us|ms|s|sec|m|min|h|hr)?[[:blank:]]*)+" && printf "%s\n" "$TSS" | grep -q "[1-9]"')" "TimeoutStartSec='$TSS'"
+# --- TC-1299-46: the agent's start timeout covers two stuck guard runs ------
+# The agent restarts the guard up to twice before READY=1, so its own start
+# timeout must outlast two of the guard's, with 60 s for the rest of its
+# start-up. test/ssh-guard-functional.sh runs the same relation under systemd.
+AD=$(directives "$AGENT_UNIT")
+G_TSS=$(span_seconds "$TSS")
+A_TSS=$(span_seconds "$(values "$AD" Service TimeoutStartSec | tail -n 1)")
+ok "TC-1299-46 rasputin-agent.service is Type=notify, so its TimeoutStartSec bounds the time to READY=1" \
+	"$(yes_if test "$(values "$AD" Service Type | tail -n 1)" = notify)"
+ok "TC-1299-46 rasputin-agent.service sets TimeoutStartSec= in [Service] in whole seconds" \
+	"$(yes_if test -n "$A_TSS")" "TimeoutStartSec='$(values "$AD" Service TimeoutStartSec | tail -n 1)'"
+ok "TC-1299-46 the guard's TimeoutStartSec reads in whole seconds" "$(yes_if test -n "$G_TSS")" "TimeoutStartSec='$TSS'"
+ok "TC-1299-46 the agent's TimeoutStartSec (${A_TSS:-?} s) is at least 2 x the guard's (${G_TSS:-?} s) + 60 s" \
+	"$(yes_if test -n "$A_TSS" -a -n "$G_TSS" -a "${A_TSS:-0}" -ge $((2 * ${G_TSS:-0} + 60)))"
 ok "TC-1299-13 RuntimeDirectory=rasputin-ssh-guard" "$(yes_if test "$(values "$D" Service RuntimeDirectory)" = rasputin-ssh-guard)"
 ok "TC-1299-13 RuntimeDirectoryPreserve=yes" "$(yes_if test "$(values "$D" Service RuntimeDirectoryPreserve)" = yes)"
 ok "TC-1299-13 StartLimitIntervalSec=0" "$(yes_if test "$(values "$D" Unit StartLimitIntervalSec)" = 0)"

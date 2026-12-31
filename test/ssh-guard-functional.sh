@@ -58,14 +58,24 @@
 #   TC-1299-21        a roster line under c9 carrying the compute's own LAN
 #                     address: owner and cp to compute :22 there still work
 #   TC-1299-23 2..4   malformed then valid then six restarts in 10 s
+#   TC-1299-46        a guard that hangs on every run: systemd fails each
+#                     run at its timeout, and a stand-in agent on the real
+#                     rasputin-agent.service, restarting the guard twice
+#                     before READY=1, records failed/drift and goes active
+#                     instead of being killed for its start timeout. A
+#                     control at systemd's default 90 s shows the kill.
+#                     Every timeout is scaled down by the same factor.
 #
 # TEST HARNESS, not from the image: the namespaces, links, addresses, routes,
 # MASQUERADE rules and listeners above; the stand-in daemon rules of
-# TC-1299-22; node.env for compute c1, which firstboot writes on a node; and
-# the packages the probes need (iproute, nmap-ncat, iptables-legacy).
+# TC-1299-22; node.env for compute c1, which firstboot writes on a node; the
+# packages the probes need (iproute, nmap-ncat, iptables-legacy); and, for
+# TC-1299-46 only, a stand-in agent, a stub firstboot unit, a stub
+# iptables-restore that never returns, and drop-ins scaling the timeouts.
 #
 # NOT COVERED: the image's kernels (Pi 4 and N100) and squashfs, real dockerd,
-# tailscaled and a runner rrp worker, systemd 258.12, reboot ordering against
+# tailscaled and a runner rrp worker, the real agent binary (TC-1299-46 runs
+# a stand-in for its start path), systemd 258.12, reboot ordering against
 # docker.service and tailscaled.service, IPv6 from containers, and the other
 # architecture: CI runs this on amd64. Those are the bench cases TC-1299-27 to
 # TC-1299-34 in the rasputin-listener-test skill.
@@ -82,6 +92,7 @@ OVERLAY="$ROOT/board/rasputin/common/rootfs-overlay"
 SCRIPT="$OVERLAY/usr/lib/rasputin/ssh-guard/rasputin-ssh-guard.sh"
 OUTCOME_LIB="$OVERLAY/usr/lib/rasputin/outcome/outcome.sh"
 UNIT="$OVERLAY/etc/systemd/system/rasputin-ssh-guard.service"
+AGENT_UNIT="$OVERLAY/etc/systemd/system/rasputin-agent.service"
 ROSTER_FIX="$ROOT/test/fixtures/ssh-guard/roster-valid"
 BASE=rasputin-ssh-guard-functional:f43-systemd-258.11
 IMAGE="rasputin-ssh-guard-functional:boot-$$"
@@ -91,13 +102,14 @@ REC=/run/rasputin-ssh-guard/outcome
 RST=/var/lib/rasputin/agent-state/cluster-nodes
 
 command -v docker >/dev/null 2>&1 || { echo "FAILED: this test needs docker, and docker is not on PATH."; exit 1; }
-for f in "$SCRIPT" "$OUTCOME_LIB" "$UNIT" "$ROSTER_FIX"; do
+for f in "$SCRIPT" "$OUTCOME_LIB" "$UNIT" "$AGENT_UNIT" "$ROSTER_FIX"; do
 	[ -f "$f" ] || { echo "FAILED: the file $f is missing."; exit 1; }
 done
 
 . "$ROOT/test/lib/checks.sh"
 . "$ROOT/test/lib/f43-systemd.sh"
 . "$ROOT/test/lib/container-systemd.sh"
+. "$ROOT/test/lib/unit-directives.sh"
 
 SCRATCH=$(mktemp -d)
 cleanup() {
@@ -416,6 +428,148 @@ check "TC-1299-23 step 4: none was refused with start-limit-hit" \
 	"$(yes_if test "$(inside "journalctl -u $SVC --no-pager | grep -c start-limit")" = 0 -a "$(show Result)" = success)"
 check "TC-1299-23 the record still exists after the service exits" \
 	"$(yes_if test "$(show ActiveState)" = inactive -a -n "$(rec state)")"
+
+# --- TC-1299-46: a guard that hangs on every run ------------------------------
+# The real rasputin-agent.service with a stand-in for the agent's start path:
+# the roster drift check (agent/internal/roster converge) restarts the guard at
+# most twice, each restart bounded, then sends READY=1 and pets the watchdog.
+# Every timeout is the real one divided by SCALE, so the ratios are the units'.
+echo "TC-1299-46: a guard that hangs on every run, and the agent's start timeout"
+SCALE=15
+# The agent's bound on each guard restart: DefaultRestartTimeout,
+# agent/internal/roster/handler.go in rasputin-control-plane.
+AGENT_RESTART_BOUND=150
+# systemd's DefaultTimeoutStartSec and DefaultTimeoutStopSec. Nothing on the
+# image changes them (etc/systemd/system.conf.d sets only DefaultLimitCORE).
+SYSTEMD_DEFAULT_TIMEOUT=90
+G_S=$(span_seconds "$(values "$(directives "$UNIT")" Service TimeoutStartSec | tail -n 1)")
+AD=$(directives "$AGENT_UNIT")
+A_S=$(span_seconds "$(values "$AD" Service TimeoutStartSec | tail -n 1)")
+W_S=$(span_seconds "$(values "$AD" Service WatchdogSec | tail -n 1)")
+if [ -z "$G_S" ] || [ -z "$A_S" ] || [ -z "$W_S" ]; then
+	check "TC-1299-46 the guard's TimeoutStartSec and the agent's TimeoutStartSec and WatchdogSec read in whole seconds" 1 \
+		"guard '$G_S' agent '$A_S' watchdog '$W_S'"
+else
+scaled() { echo $(($1 * 1000 / SCALE)); } # SECONDS -> scaled milliseconds
+G_MS=$(scaled "$G_S")
+A_MS=$(scaled "$A_S")
+W_MS=$(scaled "$W_S")
+D_MS=$(scaled "$SYSTEMD_DEFAULT_TIMEOUT")
+B_MS=$(scaled "$AGENT_RESTART_BOUND")
+echo "  scaled by 1/$SCALE: guard start ${G_MS}ms, agent start ${A_MS}ms, watchdog ${W_MS}ms, restart bound ${B_MS}ms, systemd default ${D_MS}ms"
+put() { docker exec -i "$CID" sh -c "cat > '$1' && chmod $2 '$1'"; } # PATH MODE, content on stdin
+AGENT=rasputin-agent.service
+LOG=/run/agent-standin.log
+# TEST HARNESS: the shipped agent unit, verbatim; it Requires= firstboot.
+docker cp "$AGENT_UNIT" "$CID:/etc/systemd/system/$AGENT" >/dev/null
+put /etc/systemd/system/rasputin-firstboot.service 0644 <<'EOF'
+[Unit]
+Description=TEST HARNESS stub for rasputin-firstboot.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+EOF
+# TEST HARNESS: iptables-restore that never returns, as when the xtables lock
+# is never released. /usr/local/bin is ahead of /usr/sbin and /usr/bin on a
+# service's PATH.
+put /usr/local/bin/iptables-restore 0755 <<'EOF'
+#!/bin/sh
+exec sleep infinity
+EOF
+put /usr/local/bin/rasputin-agent-standin 0755 <<'EOF'
+#!/bin/sh
+# TEST HARNESS: the agent's start path up to READY=1 on a compute.
+REC=/run/rasputin-ssh-guard/outcome
+RST=/var/lib/rasputin/agent-state/cluster-nodes
+LOG=/run/agent-standin.log
+want=$(sha256sum < "$RST" | cut -d' ' -f1)
+matches() { [ "$(sed -n 's/^roster=//p' "$REC" 2>/dev/null)" = "$want" ]; }
+state=applied
+if ! matches; then
+	state=failed/drift
+	for attempt in 1 2; do
+		t0=$(date +%s%3N)
+		timeout "$STANDIN_BOUND" systemctl restart rasputin-ssh-guard.service
+		rc=$?
+		echo "restart attempt=$attempt rc=$rc ms=$(($(date +%s%3N) - t0))" >> "$LOG"
+		if matches; then state=applied; break; fi
+	done
+fi
+echo "sshGuard=$state" >> "$LOG"
+systemd-notify --ready
+while :; do systemd-notify WATCHDOG=1; sleep "$STANDIN_PET"; done
+EOF
+# agent_dropin START_MS — the stand-in's ExecStart, with the scaled timeouts.
+# NotifyAccess=all because the stand-in's notifications come from
+# systemd-notify, a child of the main process.
+agent_dropin() {
+	inside "mkdir -p /etc/systemd/system/$AGENT.d"
+	put /etc/systemd/system/$AGENT.d/zz-test-harness.conf 0644 <<EOF
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/rasputin-agent-standin
+NotifyAccess=all
+TimeoutStartSec=$1ms
+WatchdogSec=${W_MS}ms
+Environment=STANDIN_BOUND=$((B_MS / 1000)).$(printf '%03d' $((B_MS % 1000))) STANDIN_PET=0.2
+EOF
+	inside "systemctl daemon-reload"
+}
+inside "mkdir -p /etc/systemd/system/$SVC.d"
+put /etc/systemd/system/$SVC.d/zz-test-harness.conf 0644 <<EOF
+[Service]
+TimeoutStartSec=${G_MS}ms
+TimeoutStopSec=${D_MS}ms
+EOF
+jcount() { inside "journalctl -u $1 --no-pager -o cat | grep -c -- \"$2\""; } # UNIT TEXT
+TIMEDOUT="start operation timed out"
+
+# The control: the agent at systemd's default start timeout is killed before
+# its drift check ends, and never records failed/drift.
+inside "{ cat /roster-valid; echo 'c9 compute 10.50.9.46'; } > $RST; rm -f $LOG"
+agent_dropin "$D_MS"
+inside "systemctl start --no-block $AGENT"
+wait_for "the control: $AGENT is killed for its start timeout" \
+	"journalctl -u $AGENT --no-pager -o cat | grep -q -- '$TIMEDOUT'"
+check "TC-1299-46 the control, at systemd's default start timeout (${D_MS}ms), was killed for it" $?
+check "TC-1299-46 the control, at the default start timeout, never recorded sshGuard" \
+	"$(yes_if inside "! grep -qs sshGuard= $LOG")" "$(inside "cat $LOG" 2>&1)"
+inside "systemctl stop $AGENT $SVC; systemctl reset-failed $AGENT $SVC; rm -f $LOG" >/dev/null 2>&1
+
+# The fix: the agent unit's own start timeout, scaled.
+agent_dropin "$A_MS"
+g0=$(jcount "$SVC" "$TIMEDOUT")
+a0=$(jcount "$AGENT" "$TIMEDOUT")
+inside "systemctl start --no-block $AGENT"
+wait_for "$AGENT is active" "systemctl is-active --quiet $AGENT" || :
+check "TC-1299-46 the stand-in agent reached active" \
+	"$(yes_if test "$(inside "systemctl show -P ActiveState $AGENT")" = active)" "$(inside "systemctl status --no-pager $AGENT" 2>&1 | head -20)"
+check "TC-1299-46 the stand-in agent was not killed for its start timeout" \
+	"$(yes_if test "$(jcount "$AGENT" "$TIMEDOUT")" = "$a0")"
+check "TC-1299-46 the stand-in agent was not restarted (NRestarts=0)" \
+	"$(yes_if test "$(inside "systemctl show -P NRestarts $AGENT")" = 0)" "$(inside "systemctl show -P NRestarts $AGENT")"
+check "TC-1299-46 the drift check recorded sshGuard=failed/drift" \
+	"$(yes_if test "$(inside "sed -n 's/^sshGuard=//p' $LOG")" = failed/drift)" "$(inside "cat $LOG" 2>&1)"
+check "TC-1299-46 systemd failed both guard runs for their start timeout" \
+	"$(yes_if test "$(jcount "$SVC" "$TIMEDOUT")" = $((g0 + 2)))" "$(inside "journalctl -u $SVC --no-pager -o cat | tail -8")"
+check "TC-1299-46 the guard's last run ended Result=timeout" \
+	"$(yes_if test "$(show Result)" = timeout)" "$(show Result)"
+for attempt in 1 2; do
+	line=$(inside "grep '^restart attempt=$attempt ' $LOG")
+	rc=$(printf '%s\n' "$line" | sed -n 's/.* rc=\([0-9]*\) .*/\1/p')
+	ms=$(printf '%s\n' "$line" | sed -n 's/.* ms=\([0-9]*\)$/\1/p')
+	check "TC-1299-46 restart $attempt failed at systemd's guard timeout (${G_MS}ms), before the agent's bound (${B_MS}ms)" \
+		"$(yes_if test -n "$rc" -a "${rc:-0}" != 0 -a "${rc:-0}" != 124 -a "${ms:-0}" -ge "$G_MS" -a "${ms:-0}" -lt "$B_MS")" "got: $line"
+done
+up=$(( ($(inside "systemctl show -P ActiveEnterTimestampMonotonic $AGENT") - $(inside "systemctl show -P ExecMainStartTimestampMonotonic $AGENT")) / 1000 ))
+check "TC-1299-46 READY=1 came after both stuck runs (${up}ms), past the watchdog (${W_MS}ms) and the default (${D_MS}ms), within the agent's start timeout (${A_MS}ms)" \
+	"$(yes_if test "$up" -ge $((2 * G_MS)) -a "$up" -lt "$A_MS")"
+sleep $(( (2 * W_MS + 999) / 1000 ))
+check "TC-1299-46 the stand-in stays active through two watchdog periods after READY=1" \
+	"$(yes_if test "$(inside "systemctl show -P ActiveState $AGENT")/$(inside "systemctl show -P NRestarts $AGENT")" = active/0)"
+inside "systemctl stop $AGENT" >/dev/null 2>&1
+fi
 
 if [ "$fails" -eq 0 ]; then
 	echo "ssh-guard functional: all checks passed"

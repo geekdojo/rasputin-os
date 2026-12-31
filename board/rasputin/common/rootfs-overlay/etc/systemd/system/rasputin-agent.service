@@ -60,6 +60,26 @@ RestartSec=2
 Type=notify
 WatchdogSec=30
 NotifyAccess=main
+# How long the agent may take to send READY=1, which it sends only after its
+# start-time work (ARCH-FACTS, clarified 2026-11-14,
+# engineering/development-principles.md: bounded, and far outside normal).
+# systemd's default is 90 s, and that is too short on a compute
+# (geekdojo/geekdojo-brain#1299). Before READY the agent's roster drift check
+# restarts rasputin-ssh-guard.service up to twice. systemd fails each stuck
+# guard run at that unit's TimeoutStartSec=90s, and the agent gives up on each
+# restart at 150 s in any case (agent/internal/roster DefaultRestartTimeout),
+# so the check ends within 2 x 150 = 300 s. 360 s leaves 60 s for the rest of
+# the start-up. With 90 s, a guard that hung on every run got the agent killed
+# before it could report failed/drift: Restart=always then looped with
+# outbound SSH open, the node offline and no alert.
+# The bus dial loop also runs before READY and is unbounded on purpose. While
+# the control plane is unreachable this timeout restarts the agent, now every
+# 6 minutes rather than every 90 s. rasputin-mark-good.service is ordered
+# after this unit, so it can also wait up to 6 minutes then.
+# WatchdogSec does not run before READY=1. test/ssh-guard-functional.sh
+# (TC-1299-46) proves that and this timeout under real systemd, and
+# test/ssh-guard-test.sh holds it at 2 x the guard's timeout plus 60 s or more.
+TimeoutStartSec=360s
 # The ONLY unit on the image that raises the core-dump limit, and the reason
 # systemd-coredump is on the image at all: the intermittent rauc double-free
 # abort (rasputin-os#8) must leave a backtrace the next time it happens.
